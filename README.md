@@ -243,7 +243,7 @@ npm run build
 - [实施与验证](new-docs/05_实施与验证)
 - [网站使用指南](new-docs/网站使用指南.md)
 
-`docs/` 目录保留课程受控设计、历史交付和归档资料，阅读规则见 [docs/README.md](docs/README.md)。`docs/docs-old/` 与 `docs/99_存档/` 中的内容不再作为当前实现依据。
+`docs/` 目录保留连续的课程受控设计、历史交付和归档资料，阅读规则见 [docs/README.md](docs/README.md)。其中 `01_需求`、`02_流程与状态`、`05_交付文档` 和 `99_存档` 主要用于课程交付与历史追溯，当前实现依据以 `new-docs/` 和代码为准。
 
 ## 目录结构
 
