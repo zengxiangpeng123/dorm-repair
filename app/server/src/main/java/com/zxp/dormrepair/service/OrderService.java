@@ -39,6 +39,7 @@ public class OrderService {
     private final OrderStateService state;
     private final AiClient ai;
     private final AiReviewService review;
+    private final AiRiskReviewService riskReviews;
     private final ConfigService config;
     private final ReworkReviewRepository reviews;
     private final UserRepository users;
@@ -49,7 +50,7 @@ public class OrderService {
     private final boolean legacyDemoPhotos;
 
     public OrderService(OrderRepository store, OrderStateService state, AiClient ai,
-                        AiReviewService review, ConfigService config,
+                        AiReviewService review, AiRiskReviewService riskReviews, ConfigService config,
                         ReworkReviewRepository reviews, UserRepository users,
                         ExceptionRecordRepository exceptions, FileRepository files,
                         BuildingCatalogService buildings,
@@ -59,6 +60,7 @@ public class OrderService {
         this.state = state;
         this.ai = ai;
         this.review = review;
+        this.riskReviews = riskReviews;
         this.config = config;
         this.reviews = reviews;
         this.users = users;
@@ -237,19 +239,51 @@ public class OrderService {
      * 不是本楼或不是 ASSIGNED 的既不记 ok 也不报 failed，免得界面上出现"打卡失败"的假警报。
      */
     public java.util.Map<String, Object> arriveBuilding(String buildingId, Actor actor) {
+        return arriveBuilding(buildingId, actor, null);
+    }
+
+    public java.util.Map<String, Object> arriveBuilding(String buildingId, Actor actor,
+                                                         Map<String, Integer> selection) {
+        if (selection != null && (selection.isEmpty() || selection.size() > 200
+                || selection.values().stream().anyMatch(version -> version == null || version < 1))) {
+            throw BizException.badRequest("请选择 1 至 200 张带有效版本的工单");
+        }
         java.util.List<String> ok = new java.util.ArrayList<>();
         java.util.List<String> skipped = new java.util.ArrayList<>();
         java.util.List<String> failed = new java.util.ArrayList<>();
-        for (WorkOrder o : store.all()) {
-            if (!buildingId.equals(o.getBuilding())) continue;
-            if (o.getStatus() == OrderStatus.REPAIRING) { skipped.add(o.getNo()); continue; }
-            if (o.getStatus() != OrderStatus.ASSIGNED) continue;
-            if (!actor.id().equals(o.getWorkerId())) continue;
+        Map<String, String> failureReasons = new java.util.LinkedHashMap<>();
+        Map<String, Integer> requested = selection;
+        if (requested == null) {
+            requested = new java.util.LinkedHashMap<>();
+            for (WorkOrder order : store.all()) {
+                if (buildingId.equals(order.getBuilding()) && actor.id().equals(order.getWorkerId())) {
+                    if (order.getStatus() == OrderStatus.REPAIRING) {
+                        skipped.add(order.getNo());
+                    } else if (order.getStatus() == OrderStatus.ASSIGNED) {
+                        requested.put(order.getNo(), order.getVersion());
+                    }
+                }
+            }
+        }
+        for (var target : requested.entrySet()) {
+            String no = target.getKey();
+            WorkOrder order = store.get(no);
+            if (order == null || !buildingId.equals(order.getBuilding()) || !actor.id().equals(order.getWorkerId())) {
+                failed.add(no);
+                failureReasons.put(no, "工单不在本楼或不属于当前师傅");
+                continue;
+            }
+            if (order.getStatus() == OrderStatus.REPAIRING) {
+                skipped.add(no);
+                continue;
+            }
             try {
-                arrive(o.getNo(), new TransitRequest(null, null, null, null, null, null, null, null, null, null, null), actor);
-                ok.add(o.getNo());
-            } catch (RuntimeException e) {
-                failed.add(o.getNo());
+                arrive(no, new TransitRequest(target.getValue(), null, null, null, null, null,
+                        null, null, null, null, null), actor);
+                ok.add(no);
+            } catch (BizException e) {
+                failed.add(no);
+                failureReasons.put(no, e.getMessage());
             }
         }
         java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
@@ -258,6 +292,7 @@ public class OrderService {
         m.put("ok", ok);
         m.put("skipped", skipped);
         m.put("failed", failed);
+        m.put("failureReasons", failureReasons);
         return m;
     }
 
@@ -591,7 +626,9 @@ public class OrderService {
         if (!visible) {
             throw BizException.forbidden("不能查看不属于你的工单：" + no);
         }
-        return OrderView.of(o, reviews.findLatest(no).orElse(null));
+        boolean showRisk = actor.type() == ActorType.ADMIN || actor.type() == ActorType.WORKER;
+        return OrderView.of(o, reviews.findLatest(no).orElse(null), actor,
+                showRisk && riskReviews.pendingFor(o));
     }
 
     /** 上传后的文件 ID 才能绑定到工单；旧 demo URL 只在显式 demo 模式兼容。 */
@@ -653,6 +690,10 @@ public class OrderService {
     public OrderRepository.Page page(String status, int page, int pageSize) {
         return store.page(status, Math.max(1, page), Math.max(1, Math.min(pageSize, 200)));
     }
+    public OrderRepository.Page summarizeOrders(Actor actor, String status, int page, int pageSize) {
+        return store.summaryPageForActor(actor.type(), actor.id(), status, page, pageSize);
+    }
+
     public List<OrderView> list(String status) {
         return store.all().stream()
                 .filter(o -> {

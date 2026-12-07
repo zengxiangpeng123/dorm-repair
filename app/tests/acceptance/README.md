@@ -36,8 +36,19 @@ Opt-in backend integration checks:
 # A local MySQL test database is required.
 $env:RUN_MYSQL_LOCK_TEST='true'; cd app/server; mvn -Dtest=ScheduledTaskLockMySqlTest test
 
-# A local S3-compatible bucket is required; defaults target MinIO on port 19000.
-$env:RUN_S3_STORAGE_TEST='true'; cd app/server; mvn -Dtest=S3FileStorageMySqlTest test
+# A local S3-compatible service is required; the test creates the configured test bucket when missing. Defaults target MinIO on port 19000.
+$env:RUN_S3_STORAGE_TEST='true'; cd app/server; mvn -Dtest=S3FileStorageIntegrationTest test
 ```
 
 These checks are skipped in the normal build because they depend on external services.
+
+## 改版浏览器验收
+
+在独立演示库启动后端与三个前端，开启 APP_DEMO 供测试时钟调用。设置 ACCEPTANCE_BASE_URL；如果使用替代端口，再设置 ACCEPTANCE_STUDENT_URL、ACCEPTANCE_WORKER_URL、ACCEPTANCE_ADMIN_URL 为各端的 origin。提供 Playwright 模块和可运行的 Chromium。执行 node app/tests/acceptance/redesign-e2e.mjs。可设置 REDESIGN_REPORT 输出证据文件；设置 REDESIGN_SCREENSHOT_DIR 可同时保存首页和核心表单视口截图。
+
+- ACCEPTANCE_ISOLATED_B8=1 只用于预置 B8 和 W0512 的隔离演示库。测试临时停用该师傅，并在 finally 中恢复。
+- ACCEPTANCE_USE_AI_FIXTURE=1 用于 E03。先运行 node app/tests/acceptance/ai-fixture.mjs 并将后端 AI_SERVICE_URL 指向该服务。夹具只监听本机并返回可控结果，实际模型联调应另行记录。
+- 恢复验证 E06 使用已构建的 JAR。设置 DB_NAME 为匹配 dorm_repair_redesign_ 前缀的专用库并配置凭据，再执行 pwsh -File app/tests/acceptance/redesign-recovery.ps1 -EvidenceDirectory <目录>。该库应专用于此脚本，脚本会启动、停止并重启自己的后端和 AI 夹具。执行期间等待真实租约到期。
+- MySQL 摘要查询计数使用 RUN_MYSQL_SUMMARY_TEST=true 和相同类型的专用库。执行 mvn -q -Dtest=OrderSummaryMySqlTest test，测试数据随事务回滚。
+
+MySQL 风险队列容量验证使用 `RUN_MYSQL_RISK_QUEUE_TEST=true` 和同一前缀的专用库，执行 `mvn -q -Dtest=AiRiskReviewQueueMySqlTest test`。测试会明确断言 200 条失效事项转为 `SUPERSEDED`，且有效事项仍可见。

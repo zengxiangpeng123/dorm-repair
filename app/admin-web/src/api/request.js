@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { tokenOf, clearSession } from './session'
 
-const http = axios.create({ baseURL: '/api/v1', timeout: 30000 })
+const http = axios.create({ baseURL: `${import.meta.env.VITE_APP_PREFIX || ''}/api/v1`, timeout: 30000 })
 
 const pendingIdempotency = new Map()
 

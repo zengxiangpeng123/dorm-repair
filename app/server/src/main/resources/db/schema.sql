@@ -7,6 +7,8 @@
 -- The database must be created and selected by the deployment operator.
 -- Example: CREATE DATABASE dorm_repair CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+SET NAMES utf8mb4;
+
 -- ------------------------------------------------------------
 -- 1 人员（学生 / 师傅 / 管理员分表）
 -- ------------------------------------------------------------
@@ -249,6 +251,9 @@ CREATE TABLE IF NOT EXISTS t_ai_review_task (
   applied        TINYINT(1)   NOT NULL DEFAULT 0,
   applied_at     DATETIME     NULL,
   PRIMARY KEY (id),
+  claim_token    CHAR(36)     NULL,
+  lease_until_ms BIGINT       NULL,
+  KEY idx_ai_review_lease (status, lease_until_ms),
   KEY idx_ai_review_order (order_no, requested_at),
   KEY idx_ai_review_status (status, requested_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 复核任务审计';
@@ -370,3 +375,17 @@ CREATE TABLE IF NOT EXISTS t_seq (
   next_val INT        NOT NULL DEFAULT 1,
   PRIMARY KEY (day, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='单号序号';
+-- Store authorized decisions separately from machine results and claim state.
+CREATE TABLE IF NOT EXISTS t_ai_risk_review (
+  id CHAR(36) NOT NULL,
+  order_no VARCHAR(20) NOT NULL,
+  original_level VARCHAR(16) NULL,
+  status VARCHAR(12) NOT NULL,
+  requested_at DATETIME NOT NULL,
+  decided_by VARCHAR(20) NULL,
+  reason VARCHAR(300) NULL,
+  decided_at DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_risk_queue (status, requested_at, id),
+  KEY idx_risk_order (order_no, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -44,9 +44,12 @@ public class AiClient {
     private final int fastMs;
     private final int slowMs;
 
+    @Value("${app.ai.admin-token:}")
+    private String adminToken;
+
     public AiClient(@Value("${app.ai.base-url:http://127.0.0.1:8001}") String baseUrl,
-                    @Value("${app.ai.model:raccoon/sn-deepseek-v4-1-flash-1017}") String model,
-                    @Value("${app.ai.provider:agent2api}") String provider,
+                    @Value("${app.ai.model:agnes-3.0-flash}") String model,
+                    @Value("${app.ai.provider:agnes-ai}") String provider,
                     @Value("${app.ai.timeout-ms:1500}") int fastMs,
                     @Value("${app.ai.review-timeout-ms:30000}") int slowMs) {
         this.baseUrl = baseUrl;
@@ -91,21 +94,30 @@ public class AiClient {
     @SuppressWarnings("unchecked")
     private Verdict call(RestClient client, String desc, boolean onlyRules, String who) {
         long t0 = System.currentTimeMillis();
+        String safeDesc = AiInputSanitizer.sanitize(desc);
         try {
             Map<String, Object> body = client.post()
                     .uri("/classify")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("desc", desc == null ? "" : desc, "fast", onlyRules))
+                    .body(Map.of("desc", safeDesc, "fast", onlyRules))
                     .retrieve()
                     .body(Map.class);
             long ms = System.currentTimeMillis() - t0;
             if (body == null) {
-                return fallback(desc, who + "返回空内容");
+                return fallback(safeDesc, who + "返回空内容");
             }
-            String category = str(body.get("category"), FALLBACK_CATEGORY);
-            String level = str(body.get("level"), FALLBACK_LEVEL);
-            double confidence = body.get("confidence") instanceof Number n ? n.doubleValue() : 0.0;
-            String basis = str(body.get("basis"), who + "未给依据");
+            String category = str(body.get("category"), "");
+            String level = str(body.get("level"), "");
+            double confidence = body.get("confidence") instanceof Number n ? n.doubleValue() : Double.NaN;
+            String basis = str(body.get("basis"), "");
+            if (!List.of("给排水", "电气", "电器", "门窗家具", "网络").contains(category)
+                    || !List.of("普通", "较急", "紧急").contains(level)
+                    || !Double.isFinite(confidence) || confidence < 0 || confidence > 1
+                    || basis.isBlank() || basis.length() > 300) {
+                Verdict safe = fallback(safeDesc, who + "定级字段无效");
+                return new Verdict(safe.category(), safe.level(), safe.confidence(), safe.basis(),
+                        true, "FALLBACK", model, 0, "AI_INVALID_OUTPUT", "定级字段无效", ms);
+            }
             // source 只用于日志：llm=真模型 / rule-gate=安全闸拦下没调模型 / rule-fast=调用方要求先给快的
             String remote = str(body.get("source"), "AI");
             String remoteModel = str(body.get("model"), model);
@@ -113,13 +125,14 @@ public class AiClient {
             String errorCode = body.get("errorCode") == null ? null : String.valueOf(body.get("errorCode"));
             String errorMessage = body.get("errorMessage") == null ? null : String.valueOf(body.get("errorMessage"));
             log.debug("AI 定级 {}ms -> {} {} {} [{}]", ms, category, level, confidence, remote);
-            return new Verdict(category, level, confidence, basis, false, "AI", remoteModel,
+            boolean fallback = Boolean.TRUE.equals(body.get("fallback"));
+            return new Verdict(category, level, confidence, basis, fallback, fallback ? "FALLBACK" : "AI", remoteModel,
                     attempts, errorCode, errorMessage, ms);
         } catch (Exception e) {
             long ms = System.currentTimeMillis() - t0;
             log.warn("AI 定级不可用（{}ms，{}），走兜底：{}", ms, e.getClass().getSimpleName(),
                     e.getMessage());
-            return fallback(desc, "AI 不可用：" + e.getClass().getSimpleName());
+            return fallback(safeDesc, "AI 不可用：" + e.getClass().getSimpleName());
         }
     }
 
@@ -127,10 +140,84 @@ public class AiClient {
      * 兜底：给一个能用的类型和保守的紧急程度，并把原因写进依据，方便事后追。
      * 兜底里也做一次最朴素的关键词判断——安全类词命中就直接紧急，细节交人工。
      */
+    /** 模型设置由 Python AI 服务保存到本机忽略文件，密钥不回传浏览器。 */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> modelConfig() {
+        Map<String, Object> body = fast.get().uri("/config")
+                .headers(headers -> {
+                    if (adminToken != null && !adminToken.isBlank()) {
+                        headers.set("X-AI-Admin-Token", adminToken);
+                    }
+                })
+                .retrieve().body(Map.class);
+        return body == null ? Map.of() : body;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> saveModelConfig(Map<String, Object> config) {
+        Map<String, Object> body = fast.put().uri("/config")
+                .headers(headers -> {
+                    if (adminToken != null && !adminToken.isBlank()) {
+                        headers.set("X-AI-Admin-Token", adminToken);
+                    }
+                })
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(config == null ? Map.of() : config)
+                .retrieve().body(Map.class);
+        return body == null ? Map.of() : body;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> testModelConfig(Map<String, Object> config) {
+        Map<String, Object> body = slow.post().uri("/config/test")
+                .headers(headers -> {
+                    if (adminToken != null && !adminToken.isBlank()) {
+                        headers.set("X-AI-Admin-Token", adminToken);
+                    }
+                })
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(config == null ? Map.of() : config)
+                .retrieve().body(Map.class);
+        return body == null ? Map.of() : body;
+    }
+    public record AssistantReply(String answer, String intent, String source, String model,
+                                 long latencyMs, List<String> suggestions) {
+    }
+
+    /** 管理端只读问答。失败返回 null，由业务层生成离线摘要。 */
+    @SuppressWarnings("unchecked")
+    public AssistantReply assistant(String message, Map<String, Object> facts) {
+        long t0 = System.currentTimeMillis();
+        String safeMessage = AiInputSanitizer.sanitize((message == null ? "" : message).trim());
+        try {
+            Map<String, Object> body = slow.post()
+                    .uri("/assistant")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("message", safeMessage, "facts", facts == null ? Map.of() : facts))
+                    .retrieve()
+                    .body(Map.class);
+            long ms = System.currentTimeMillis() - t0;
+            if (body == null) return null;
+            String answer = str(body.get("answer"), "").trim();
+            if (answer.isEmpty() || answer.length() > 2000) return null;
+            String intent = str(body.get("intent"), "help");
+            String source = str(body.get("source"), "local-rule");
+            String remoteModel = body.get("model") == null ? null : String.valueOf(body.get("model"));
+            List<String> suggestions = body.get("suggestions") instanceof List<?> raw
+                    ? raw.stream().filter(v -> v != null && !String.valueOf(v).isBlank())
+                    .map(String::valueOf).limit(4).toList()
+                    : List.of();
+            return new AssistantReply(answer, intent, source, remoteModel, ms, suggestions);
+        } catch (Exception e) {
+            log.warn("管理端 AI 助手不可用（{}ms，{}），返回离线摘要：{}",
+                    System.currentTimeMillis() - t0, e.getClass().getSimpleName(), e.getMessage());
+            return null;
+        }
+    }
     public Verdict fallback(String desc, String why) {
         String text = desc == null ? "" : desc;
-        List<String> safety = List.of("漏电", "触电", "打火", "冒烟", "起火", "着火", "焦味");
-        List<String> waterRisk = List.of("快接满", "接满了", "快满", "漫出来", "淹", "积水", "全是水");
+        List<String> safety = List.of("漏电", "触电", "打火", "冒烟", "起火", "着火", "焦味", "糊味", "煤气味", "破皮", "发麻");
+        List<String> waterRisk = List.of("快接满", "接满了", "快满", "漫出来", "淹", "积水", "全是水", "溢出来", "快溢");
         String level = FALLBACK_LEVEL;
         StringBuilder basis = new StringBuilder(why).append("，按保守档兜底");
         for (String w : safety) {

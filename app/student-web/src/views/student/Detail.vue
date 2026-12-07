@@ -119,7 +119,7 @@ onUnmounted(() => clearInterval(timer))
       </div>
       <p class="desc">{{ o.desc }}</p>
       <div v-if="o.reworkReview" class="note" :data-tone="o.reworkReview.status === 'REJECTED' ? 'bad' : o.reworkReview.status === 'APPROVED' ? 'ok' : 'warn'">
-        返修审查：{{ o.reworkReview.status === 'PENDING' ? '等待管理员审查' : o.reworkReview.status === 'APPROVED' ? '已批准，正在生成返修单' : '申请已驳回' }}
+        返修审查：{{ o.reworkReview.status === 'PENDING' ? '等待管理员审查' : o.reworkReview.status === 'APPROVED' ? '已批准，请到报修列表查看返修单' : '申请已驳回' }}
         <span v-if="o.reworkReview.decisionReason"> · {{ o.reworkReview.decisionReason }}</span>
       </div>
 
@@ -149,7 +149,7 @@ onUnmounted(() => clearInterval(timer))
 
     <!-- 两颗计时器：起点不一样，不要合成一颗 -->
     <div v-if="tm.t1" class="card">
-      <div class="card-hd"><h3>学生还差多久自动验收</h3><span class="hint">T1</span></div>
+      <div class="card-hd"><h3>自动验收倒计时</h3><span class="hint">T1</span></div>
       <div class="timerbox" :data-tone="toneOf(tm.t1.leftMs, tm.t1.total)">
         <div>
           <div class="lb">{{ tm.t1.label }}</div>
@@ -163,7 +163,7 @@ onUnmounted(() => clearInterval(timer))
     </div>
 
     <div v-if="tm.t2" class="card">
-      <div class="card-hd"><h3>这单还有多久归档</h3><span class="hint">T2</span></div>
+      <div class="card-hd"><h3>归档倒计时</h3><span class="hint">T2</span></div>
       <div class="timerbox" :data-tone="toneOf(tm.t2.leftMs, tm.t2.total)">
         <div>
           <div class="lb">{{ tm.t2.label }}</div>
@@ -232,7 +232,7 @@ onUnmounted(() => clearInterval(timer))
     </div>
 
     <div class="card">
-      <div class="card-hd"><h3>这单经过</h3><span class="hint">共 {{ events.length }} 步</span></div>
+      <div class="card-hd"><h3>处理记录</h3><span class="hint">共 {{ events.length }} 步</span></div>
       <div class="tl">
         <div
           v-for="(e, i) in events" :key="e.seq || i" class="ev"
@@ -365,6 +365,9 @@ onUnmounted(() => clearInterval(timer))
   display: flex; align-items: flex-end; justify-content: center; z-index: 50;
 }
 .sheet {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 100%; max-width: 430px; background: #fff; border-radius: 18px 18px 0 0;
   padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
 }

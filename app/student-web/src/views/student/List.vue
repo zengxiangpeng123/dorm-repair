@@ -1,83 +1,86 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BottomNav from '../../components/BottomNav.vue'
 import StatusPill from '../../components/StatusPill.vue'
-import LevelPill from '../../components/LevelPill.vue'
 import { studentApi } from '../../api/orders'
-import { shortLeft, STATUS } from '../../constants/status'
+import { describeError } from '../../api/request'
+import { parseAt } from '../../constants/timers'
+import { shortLeft } from '../../constants/status'
 
 const route = useRoute()
 const router = useRouter()
-const tab = ref(route.query.tab || 'ACTIVE')
-const all = ref([])
+const rows = ref([])
 const total = ref(0)
+const page = ref(1)
+const tab = ref('ACTIVE')
+const hasMore = ref(false)
 const loading = ref(true)
 const err = ref('')
+let requestNumber = 0
 
-const TABS = [
+const tabs = [
   { key: 'ACTIVE', label: '进行中' },
-  { key: 'DONE', label: '已完工' },
+  { key: 'DONE', label: '已结束' },
   { key: 'ALL', label: '全部' }
 ]
 
-const counts = computed(() => {
-  const c = { ACTIVE: 0, DONE: 0, ALL: total.value }
-  for (const o of all.value) {
-    if (['PENDING', 'ASSIGNED', 'REPAIRING', 'PARTS', 'VERIFYING', 'REWORKING'].includes(o.status)) c.ACTIVE++
-    if (o.status === 'DONE' || o.status === 'CLOSED') c.DONE++
-  }
-  return c
-})
-
-const rows = computed(() => {
-  if (tab.value === 'ALL') return all.value
-  if (tab.value === 'DONE') return all.value.filter((o) => o.status === 'DONE' || o.status === 'CLOSED')
-  return all.value.filter((o) => ['PENDING', 'ASSIGNED', 'REPAIRING', 'PARTS', 'VERIFYING', 'REWORKING'].includes(o.status))
-})
-
-function left (o) {
-  const t = o.timers && (o.timers.t1 || o.timers.t2)
-  if (!t) return ''
-  return `${t.label === '归档倒计时' ? '归档' : '验收'} ${shortLeft(t.leftMs)}`
+function timing (order) {
+  const deadline = parseAt(order.nextAt)
+  if (deadline === null || order.status !== 'DONE') return ''
+  return '归档 ' + shortLeft(deadline - Date.now())
 }
 
 async function load () {
+  const version = ++requestNumber
+  loading.value = true
+  err.value = ''
   try {
-    const r = await studentApi.myOrders('ALL', { pageSize: 200 })
-    all.value = r.items || []
-    total.value = r.total ?? all.value.length
+    const result = await studentApi.myOrders(tab.value, { page: page.value, pageSize: 20, view: 'summary' })
+    if (version !== requestNumber) return
+    rows.value = result.items
+    total.value = result.total
+    hasMore.value = result.hasMore
   } catch (e) {
-    err.value = e.message
+    if (version !== requestNumber) return
+    err.value = describeError(e)
+    rows.value = []
+    total.value = 0
+    hasMore.value = false
   } finally {
-    loading.value = false
+    if (version === requestNumber) loading.value = false
   }
 }
 
-function pick (k) {
-  tab.value = k
-  router.replace({ query: { tab: k } })
+function navigate (targetTab, targetPage) {
+  router.push({ query: { tab: targetTab, page: targetPage } })
 }
 
-onMounted(load)
+watch(() => [route.query.tab, route.query.page], ([segment, value]) => {
+  tab.value = tabs.some((item) => item.key === segment) ? segment : 'ACTIVE'
+  const number = Number(value)
+  page.value = Number.isSafeInteger(number) && number >= 1 && number <= 2147483647 ? number : 1
+  load()
+}, { immediate: true })
 </script>
 
 <template>
-  <header class="top"><b>我的报修</b><span class="tiny muted">共 {{ counts.ALL }} 单</span></header>
+  <header class="top"><b>我的报修</b><span class="tiny muted">当前共 {{ total }} 单</span></header>
 
   <div class="body">
     <div class="seg">
-      <button v-for="t in TABS" :key="t.key" :class="{ on: tab === t.key }" @click="pick(t.key)">
-        {{ t.label }} {{ counts[t.key] }}
+      <button v-for="t in tabs" :key="t.key" :aria-pressed="tab === t.key" :class="{ on: tab === t.key }" @click="navigate(t.key, 1)">
+        {{ t.label }}
       </button>
     </div>
 
-    <p v-if="err" class="err">{{ err }}</p>
+    <p v-if="loading" role="status">正在加载报修</p>
+    <div v-else-if="err" class="err" role="alert">{{ err }} <button @click="load">重试</button></div>
 
-    <div style="margin-top: 12px">
-      <div
+    <div v-else style="margin-top: 12px">
+      <router-link
         v-for="o in rows" :key="o.no" class="ticket" :data-st="o.status"
-        @click="router.push(`/student/detail/${o.no}`)"
+        :to="`/student/detail/${o.no}`"
       >
         <div class="tx">
           <div class="r1">
@@ -87,10 +90,14 @@ onMounted(load)
           <div class="r2">{{ o.desc }}</div>
           <div class="r3">
             {{ o.no }} · {{ o.category }}
-            <template v-if="o.reworkOf"> · 返修 R{{ o.reworkIndex }}</template>
           </div>
-          <div v-if="left(o)" class="r4">{{ left(o) }}</div>
+          <div v-if="timing(o)" class="r4">{{ timing(o) }}</div>
         </div>
+      </router-link>
+      <div v-if="page > 1 || hasMore" class="pagination">
+        <button :disabled="page === 1" @click="navigate(tab, page - 1)">上一页</button>
+        <span>第 {{ page }} 页</span>
+        <button :disabled="!hasMore" @click="navigate(tab, page + 1)">下一页</button>
       </div>
 
       <div v-if="!loading && !rows.length" class="card empty">
@@ -103,6 +110,10 @@ onMounted(load)
 </template>
 
 <style scoped>
+.ticket { color: inherit; text-decoration: none; }
+.pagination { display: flex; align-items: center; justify-content: space-between; margin-block: 12px; }
+.pagination button { min-height: 44px; }
+
 .top { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px 10px; font-size: 16px; }
 .err { color: var(--danger); font-size: 13px; }
 .r1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

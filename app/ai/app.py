@@ -1,4 +1,4 @@
-"""AI 定级服务。只做一件事：给一段描述，返回故障类型 / 紧急程度 / 置信度 / 依据。
+"""宿舍维修 AI 服务，负责故障定级和管理端只读问答。
 
 跑起来：
     D:\\develop\\python-envs\\dorm-ai\\Scripts\\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8001
@@ -13,24 +13,28 @@
                    -> {"category":"给排水","level":"紧急","confidence":0.94,"basis":"...","fallback":false,"source":"llm"}
     GET  /rules    -> 词表预览，文档里引用它，别抄源码
     POST /warmup   -> 打一发小请求，把模型的冷启动挪到没人看的时刻
+    POST /assistant {"message":"...", "facts":{...}} -> 管理端只读问答
 
 它不认识工单、不连数据库、不改状态。Java 那边拿不到就自己按保守档兜底。
 """
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from typing import Optional
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
+import assistant
 import classifier
 import llm
+import settings
 from rules import CATEGORIES, LEVELS, keyword_preview
 
-app = FastAPI(title="宿舍维修 AI 定级服务", version="1.2.0")
+app = FastAPI(title="宿舍维修 AI 服务", version="1.4.0")
 
 STARTED_AT = time.time()
 
@@ -39,6 +43,29 @@ class ClassifyRequest(BaseModel):
     desc: str = Field(default="", description="学生写的故障描述")
     fallbackCategory: Optional[str] = Field(default=None, description="判不出来时用的类型")
     fast: bool = Field(default=False, description="true=只跑规则立刻返回，学生提交这一步用它")
+
+
+class ModelConfigRequest(BaseModel):
+    mode: Optional[str] = None
+    baseUrl: Optional[str] = None
+    model: Optional[str] = None
+    apiKey: Optional[str] = None
+    timeoutSeconds: Optional[float] = None
+    cacheTtlSeconds: Optional[float] = None
+    maxRetries: Optional[int] = None
+
+class AssistantRequest(BaseModel):
+    message: str = Field(default="", description="管理员输入的问题")
+    facts: dict = Field(default_factory=dict, description="服务端整理的实时只读事实")
+
+
+class AssistantResponse(BaseModel):
+    answer: str
+    intent: str
+    source: str
+    model: Optional[str] = None
+    latencyMs: int = 0
+    suggestions: list[str] = Field(default_factory=list)
 
 
 class ClassifyResponse(BaseModel):
@@ -73,7 +100,7 @@ def health() -> dict:
     return {
         "status": "UP",
         "service": "dorm-repair-ai",
-        "version": "1.2.0",
+        "version": "1.4.0",
         "rules": len(CATEGORIES),
         "levels": len(LEVELS),
         "classifier": classifier.stats(),
@@ -101,6 +128,42 @@ def metrics() -> Response:
 @app.post("/classify", response_model=ClassifyResponse)
 def do_classify(req: ClassifyRequest) -> ClassifyResponse:
     return ClassifyResponse(**classifier.classify(req.desc, req.fallbackCategory, req.fast))
+
+
+def _require_internal_token(token: Optional[str]) -> None:
+    expected = os.getenv("AI_ADMIN_TOKEN", "").strip()
+    if expected and token != expected:
+        raise HTTPException(status_code=403, detail="内部配置令牌无效")
+
+
+@app.get("/config")
+def get_model_config(x_ai_admin_token: Optional[str] = Header(default=None)) -> dict:
+    _require_internal_token(x_ai_admin_token)
+    return settings.public_config()
+
+
+@app.put("/config")
+def put_model_config(req: ModelConfigRequest,
+                     x_ai_admin_token: Optional[str] = Header(default=None)) -> dict:
+    _require_internal_token(x_ai_admin_token)
+    try:
+        return settings.apply_config(req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/config/test")
+def test_model_config(req: ModelConfigRequest,
+                      x_ai_admin_token: Optional[str] = Header(default=None)) -> dict:
+    _require_internal_token(x_ai_admin_token)
+    try:
+        return settings.test_connection(req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+@app.post("/assistant", response_model=AssistantResponse)
+def do_assistant(req: AssistantRequest) -> AssistantResponse:
+    return AssistantResponse(**assistant.answer(req.message, req.facts))
 
 
 @app.get("/rules")

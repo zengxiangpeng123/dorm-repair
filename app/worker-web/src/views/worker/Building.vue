@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import BottomNav from '../../components/BottomNav.vue'
 import Plate from '../../components/Plate.vue'
 import StatusPill from '../../components/StatusPill.vue'
@@ -10,17 +10,22 @@ import { describeError } from '../../api/request'
 import { WALK_STATUS, shortWindow } from '../../constants/status'
 
 const router = useRouter()
+const route = useRoute()
 const me = userOf()
+const buildingId = computed(() => typeof route.query.building === 'string' ? route.query.building : me?.building)
 const board = ref(null)
 const meta = ref(null)
 const loading = ref(true)
 const err = ref('')
 const busy = ref(false)
-const toast = ref('')
-let toastTimer = null
+const result = ref(null)
+const selected = ref([])
 
 const all = computed(() => (board.value?.floors || []).flatMap((f) => f.orders || []))
-const arrived = computed(() => all.value.some((o) => o.arriveAt))
+const mine = (order) => order.workerId === me?.id
+const canArrive = (order) => mine(order) && order.status === 'ASSIGNED'
+const arrived = computed(() => all.value.some((order) => mine(order) && order.arriveAt))
+const candidates = computed(() => all.value.filter(canArrive))
 // 只列要上楼的；等验收、返修的单不用跑腿，别塞进清单让人白爬楼
 const floors = computed(() =>
   (board.value?.floors || [])
@@ -38,8 +43,10 @@ async function load () {
   try {
     const m = meta.value || await workerApi.meta()
     meta.value = m
-    const b = m.buildings.find((x) => x.id === me.building) || m.buildings[0]
+    const b = m.buildings.find((x) => x.id === buildingId.value)
+    if (!b) throw new Error('账号没有配置负责楼栋')
     board.value = await workerApi.board(b.id, b.floors)
+    selected.value = selected.value.filter((no) => candidates.value.some((order) => order.no === no))
     err.value = ''
   } catch (e) {
     err.value = describeError(e)
@@ -49,13 +56,13 @@ async function load () {
 }
 
 async function arriveBatch () {
+  const targets = candidates.value.filter((order) => selected.value.includes(order.no))
+  if (!targets.length || busy.value) return
   busy.value = true
   err.value = ''
   try {
-    const r = await workerApi.arriveBuilding(me.building, {})
-    toast.value = `已打卡 ${(r.ok || []).length} 单${(r.skipped || []).length ? `，${(r.skipped || []).length} 单跳过` : ''}`
-    window.clearTimeout(toastTimer)
-    toastTimer = window.setTimeout(() => { toast.value = '' }, 2600)
+    const selection = Object.fromEntries(targets.map((order) => [order.no, order.version]))
+    result.value = await workerApi.arriveBuilding(buildingId.value, { selection })
     await load()
   } catch (e) {
     err.value = describeError(e)
@@ -78,9 +85,16 @@ onMounted(load)
     <p v-if="err" class="err">{{ err }}</p>
 
     <div v-if="!arrived" class="note" data-tone="warn">
-      还没进楼。到楼门口点下面的按钮，这一批单一起记「到门」。
+      到楼门口后，勾选本次要打卡的工单。
     </div>
     <div v-else class="note" data-tone="ok">已在楼内 · 按楼层从高往低走，一层一层来。</div>
+
+    <section v-if="result" class="note" role="status">
+      到门 {{ result.ok.length }} 单，已到门 {{ result.skipped.length }} 单，未成功 {{ result.failed.length }} 单
+      <ul v-if="result.failed.length">
+        <li v-for="no in result.failed" :key="no">{{ no }} · {{ result.failureReasons[no] }}</li>
+      </ul>
+    </section>
 
     <div v-for="f in floors" :key="f.floor">
       <div class="floor-h">
@@ -88,11 +102,13 @@ onMounted(load)
       </div>
       <div
         v-for="o in f.orders" :key="o.no" class="ticket" :data-st="tone(o)"
-        @click="router.push(`/worker/task/${o.no}`)"
+
       >
+        <input v-if="canArrive(o)" v-model="selected" type="checkbox" :value="o.no"
+               :aria-label="`选择 ${o.room} 室工单 ${o.no}`" :disabled="busy" />
         <Plate :room="o.room" :floor="o.floor" :status="o.status" />
         <div class="tx">
-          <div class="r1"><b>{{ o.room }} 室</b><StatusPill :status="o.status" /></div>
+          <div class="r1"><router-link v-if="mine(o)" :to="`/worker/task/${o.no}`">{{ o.room }} 室</router-link><b v-else>{{ o.room }} 室</b><StatusPill :status="o.status" /></div>
           <div class="r2">{{ o.desc }}</div>
           <div class="r3">{{ o.studentName }} · {{ shortWindow(o.window) || '全天' }} · {{ o.category }}</div>
         </div>
@@ -105,17 +121,15 @@ onMounted(load)
     <div v-if="other" class="tiny muted" style="margin-top: 10px">
       另有 {{ other }} 单在等学生验收或返修，不用上楼。
     </div>
-    <div v-if="!loading && !count" class="card empty">本楼没有要上楼的活。</div>
+    <div v-if="!loading && !count" class="card empty">本楼暂无待上门任务。</div>
   </div>
 
   <div class="dock">
-    <button v-if="!arrived" class="dbtn primary" :disabled="busy" @click="arriveBatch">
-      {{ busy ? '打卡中…' : '进楼打卡' }}
+    <button v-if="candidates.length" class="dbtn primary" :disabled="busy || !selected.length" @click="arriveBatch">
+      {{ busy ? '打卡中…' : `确认到门（${selected.length} 单）` }}
     </button>
     <button v-else class="dbtn" @click="router.push('/worker')">回工作台</button>
   </div>
-
-  <div v-if="toast" class="toast">{{ toast }}</div>
 
   <BottomNav role="worker" />
 </template>

@@ -69,11 +69,13 @@ app:
       path-style: ${APP_FILE_S3_PATH_STYLE:false}
   ai:
     base-url: ${AI_SERVICE_URL:http://127.0.0.1:8001}
-    model: ${AI_MODEL:raccoon/sn-deepseek-v4-1-flash-1017}
-    provider: ${AI_PROVIDER:agent2api}
+    model: ${AI_MODEL:agnes-3.0-flash}
+    provider: ${AI_PROVIDER:agnes-ai}
     timeout-ms: ${AI_TIMEOUT_MS:1500}
     review-timeout-ms: ${AI_REVIEW_TIMEOUT_MS:30000}
     review-claim-timeout-minutes: ${AI_REVIEW_CLAIM_TIMEOUT_MINUTES:30}
+    review-enabled: ${AI_REVIEW_ENABLED:true}
+    risk-review-write-enabled: ${AI_RISK_REVIEW_WRITE_ENABLED:true}
 
 mybatis-plus:
   configuration:

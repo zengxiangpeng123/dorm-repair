@@ -32,7 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.mock.web.MockMultipartFile;
 
-@SpringBootTest(properties = "app.order.auto-assign=false")
+@SpringBootTest(properties = {"app.order.auto-assign=false", "app.ai.review-max-attempts=1", "app.ai.auto-apply=true"})
 class AiReviewAuditTest {
 
     @Autowired OrderService orders;
@@ -87,25 +87,25 @@ class AiReviewAuditTest {
     @Test
     @DisplayName("成功复核只改定级字段，并记录模型、版本、摘要和 applied")
     void appliesAuditedResult() {
-        when(ai.model()).thenReturn("raccoon/sn-deepseek-v4-1-flash-1017");
-        when(ai.provider()).thenReturn("agent2api");
+        when(ai.model()).thenReturn("agnes-3.0-flash");
+        when(ai.provider()).thenReturn("agnes-ai");
         when(ai.classifyFast(org.mockito.ArgumentMatchers.anyString())).thenReturn(
                 new AiClient.Verdict("给排水", "较急", 0.5, "规则", false, "AI",
                         "test-model", 1, null, null, 1));
         when(ai.classify(org.mockito.ArgumentMatchers.anyString())).thenReturn(
                 new AiClient.Verdict("门窗家具", "普通", 0.88, "模型判断", false, "AI",
-                        "raccoon/sn-deepseek-v4-1-flash-1017", 1, null, null, 1200));
+                        "agnes-3.0-flash", 1, null, null, 1200));
         WorkOrder order = submit("衣柜门关不上，门缝很大");
-        AiReviewTask task = tasks.create(order.getNo(), order.getVersion(), "hash",
-                "raccoon/sn-deepseek-v4-1-flash-1017", "agent2api");
+        AiReviewTask task = tasks.create(order.getNo(), order.getVersion(), hash(order.getDescription()),
+                "agnes-3.0-flash", "agnes-ai");
 
         reviews.runTask(task, order.getDescription());
 
         AiReviewTask saved = tasks.find(task.id()).orElseThrow();
         assertEquals(AiReviewTaskStatus.SUCCEEDED, saved.status());
         assertTrue(saved.applied());
-        assertEquals("raccoon/sn-deepseek-v4-1-flash-1017", saved.model());
-        assertEquals("agent2api", saved.provider());
+        assertEquals("agnes-3.0-flash", saved.model());
+        assertEquals("agnes-ai", saved.provider());
         WorkOrder updated = store.require(order.getNo());
         assertEquals("门窗家具", updated.getCategory());
         assertEquals(OrderStatus.PENDING, updated.getStatus());
@@ -208,10 +208,19 @@ class AiReviewAuditTest {
                 sync.afterCommit();
             }
             AiReviewTask task = tasks.latest("TX-PENDING").orElseThrow();
-            assertEquals(AiReviewTaskStatus.PENDING, task.status());
+            assertEquals(1, task.orderVersion());
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);
             TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    private static String hash(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
         }
     }
 

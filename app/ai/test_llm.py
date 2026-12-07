@@ -81,8 +81,8 @@ def test_disabled_without_key(monkeypatch):
 def test_default_model_is_production_model(monkeypatch):
     """漏配 AI_MODEL 时仍必须使用经联调的正式模型，避免静默漂移。"""
     monkeypatch.delenv("AI_MODEL", raising=False)
-    assert llm.DEFAULT_MODEL == "raccoon/sn-deepseek-v4-1-flash-1017"
-    assert llm._cfg()["model"] == "raccoon/sn-deepseek-v4-1-flash-1017"
+    assert llm.DEFAULT_MODEL == "agnes-3.0-flash"
+    assert llm._cfg()["model"] == "agnes-3.0-flash"
 
 def test_provider_status_maps_to_stable_error_code():
     assert llm.classify_error(RuntimeError("auth"), 401) == "AI_AUTH_FAILED"

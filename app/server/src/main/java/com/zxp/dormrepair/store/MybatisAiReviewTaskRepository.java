@@ -66,6 +66,48 @@ public class MybatisAiReviewTaskRepository implements AiReviewTaskRepository {
     }
 
     @Override
+    public Optional<Claim> claim(String id, long now, long leaseUntil) {
+        String token = UUID.randomUUID().toString();
+        if (mapper.claim(id, token, now, leaseUntil) != 1) {
+            return Optional.empty();
+        }
+        return find(id).map(task -> new Claim(token, task));
+    }
+
+    @Override
+    public List<String> recoverable(long now, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return mapper.selectList(Wrappers.<AiReviewTaskRow>query().select("id")
+                .in("status", "PENDING", "RUNNING")
+                .and(lease -> lease.isNull("lease_until_ms").or().le("lease_until_ms", now))
+                .orderByAsc("requested_at", "id").last("LIMIT " + Math.min(limit, 200)))
+                .stream().map(AiReviewTaskRow::getId).toList();
+    }
+
+    @Override
+    public boolean retryClaim(String id, String token, long notBefore, String errorCode, String errorMessage) {
+        return mapper.update(null, Wrappers.<AiReviewTaskRow>update()
+                .eq("id", id).eq("status", "RUNNING").eq("claim_token", token)
+                .set("status", "PENDING").set("claim_token", null).set("lease_until_ms", notBefore)
+                .set("error_code", errorCode).set("error_message", errorMessage)) == 1;
+    }
+
+    @Override
+    public boolean finishClaim(String id, String token, AiReviewTaskStatus status,
+                               String errorCode, String errorMessage, String category, String level,
+                               Double confidence, String basis, String source, long latencyMs) {
+        return mapper.update(null, Wrappers.<AiReviewTaskRow>update()
+                .eq("id", id).eq("status", "RUNNING").eq("claim_token", token)
+                .set("status", status.name()).set("completed_at", TimeUtil.now())
+                .set("claim_token", null).set("lease_until_ms", null)
+                .set("error_code", errorCode).set("error_message", errorMessage)
+                .set("category", category).set("level", level).set("confidence", confidence)
+                .set("basis", basis).set("source", source).set("latency_ms", latencyMs)) == 1;
+    }
+
+    @Override
     public void markRunning(String id, int attempts) {
         if (mapper.markRunning(id, attempts) != 1) {
             throw BizException.conflict("AI_REVIEW_NOT_PENDING", "AI 复核任务已被其他实例处理");

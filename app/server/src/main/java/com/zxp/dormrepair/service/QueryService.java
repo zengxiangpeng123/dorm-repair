@@ -1,5 +1,7 @@
 package com.zxp.dormrepair.service;
 
+import com.zxp.dormrepair.auth.UserRepository;
+import com.zxp.dormrepair.common.BizException;
 import com.zxp.dormrepair.common.TimeUtil;
 import com.zxp.dormrepair.domain.Actor;
 import com.zxp.dormrepair.domain.ExceptionRecord;
@@ -7,6 +9,7 @@ import com.zxp.dormrepair.domain.OrderEventLog;
 import com.zxp.dormrepair.domain.ReworkReview;
 import com.zxp.dormrepair.domain.WorkOrder;
 import com.zxp.dormrepair.dto.OrderView;
+import com.zxp.dormrepair.statemachine.ActorType;
 import com.zxp.dormrepair.statemachine.OrderEvent;
 import com.zxp.dormrepair.statemachine.OrderStatus;
 import com.zxp.dormrepair.store.AiReviewTaskRepository;
@@ -48,16 +51,18 @@ public class QueryService {
     private final ReworkReviewRepository reviews;
     private final ExceptionRecordRepository exceptionRecords;
     private final AiReviewTaskRepository aiTasks;
+    private final UserRepository users;
 
     public QueryService(OrderRepository store, ConfigService config,
                         ReworkReviewRepository reviews,
                         ExceptionRecordRepository exceptionRecords,
-                        AiReviewTaskRepository aiTasks) {
+                        AiReviewTaskRepository aiTasks, UserRepository users) {
         this.store = store;
         this.config = config;
         this.reviews = reviews;
         this.exceptionRecords = exceptionRecords;
         this.aiTasks = aiTasks;
+        this.users = users;
     }
 
     // ------------------------------------------------------------ 我的工单
@@ -66,6 +71,10 @@ public class QueryService {
     public OrderRepository.Page myOrders(Actor actor, String status, int page, int pageSize) {
         return store.pageForActor(actor.type(), actor.id(), status,
                 Math.max(1, page), Math.max(1, Math.min(pageSize, 200)));
+    }
+
+    public OrderRepository.Page summarizeOrders(Actor actor, String status, int page, int pageSize) {
+        return store.summaryPageForActor(actor.type(), actor.id(), status, page, pageSize);
     }
 
     public List<OrderView> myOrders(Actor actor, String status) {
@@ -130,9 +139,15 @@ public class QueryService {
     }
 
     /** 本楼清单：楼层从高到低，空楼层单独列出来（省得师傅白跑一层）。 */
-    public Map<String, Object> buildingBoard(String building, List<Integer> knownFloors) {
+    public Map<String, Object> buildingBoard(String building, List<Integer> knownFloors, Actor actor) {
+        boolean worker = actor.type() == ActorType.WORKER;
+        if (worker && !users.servesBuilding(actor.id(), building)) {
+            throw BizException.forbidden("不能查看未分配给你的楼栋");
+        }
         List<WorkOrder> all = store.all().stream()
-                .filter(o -> building.equals(o.getBuilding())).toList();
+                .filter(o -> building.equals(o.getBuilding()))
+                .filter(o -> !worker || actor.id().equals(o.getWorkerId()))
+                .toList();
 
         Map<Integer, List<OrderView>> byFloor = new TreeMap<>(Comparator.reverseOrder());
         for (WorkOrder o : all) byFloor.computeIfAbsent(o.getFloor(), k -> new ArrayList<>()).add(OrderView.of(o));

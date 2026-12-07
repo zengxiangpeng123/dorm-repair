@@ -5,6 +5,7 @@ import com.zxp.dormrepair.common.BizException;
 import com.zxp.dormrepair.common.TimeUtil;
 import com.zxp.dormrepair.domain.OrderEventLog;
 import com.zxp.dormrepair.domain.WorkOrder;
+import com.zxp.dormrepair.statemachine.ActorType;
 import com.zxp.dormrepair.statemachine.OrderEvent;
 import com.zxp.dormrepair.store.entity.OrderEventRow;
 import com.zxp.dormrepair.store.entity.OrderPhotoRow;
@@ -73,39 +74,33 @@ public class MybatisOrderRepository implements OrderRepository {
 
     @Override
     public Page page(String status, int page, int pageSize) {
-        int safePage = Math.max(1, page);
-        int safeSize = Math.max(1, Math.min(pageSize, 200));
-        var query = Wrappers.<WorkOrder>query();
-        applyStatusFilter(query, status);
-        Long count = orders.selectCount(query);
-        int total = count == null ? 0 : count.intValue();
-        int from = Math.min(total, (safePage - 1) * safeSize);
-        List<WorkOrder> items = from >= total ? List.of() : orders.selectList(query
-                .orderByDesc("created_at").orderByDesc("no")
-                .last("LIMIT " + safeSize + " OFFSET " + from));
-        items.forEach(this::fill);
-        return new Page(items, total, safePage, safeSize);
+        return pageForActor(ActorType.ADMIN, null, status, page, pageSize);
     }
 
     @Override
-    public Page pageForActor(com.zxp.dormrepair.statemachine.ActorType actorType, String actorId,
-                             String status, int page, int pageSize) {
+    public Page pageForActor(ActorType actorType, String actorId, String status, int page, int pageSize) {
+        Page result = summaryPageForActor(actorType, actorId, status, page, pageSize);
+        result.items().forEach(this::fill);
+        return result;
+    }
+
+    @Override
+    public Page summaryPageForActor(ActorType actorType, String actorId, String status, int page, int pageSize) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(pageSize, 200));
         var query = Wrappers.<WorkOrder>query();
-        if (actorType == com.zxp.dormrepair.statemachine.ActorType.STUDENT) {
+        if (actorType == ActorType.STUDENT) {
             query.eq("student_id", actorId);
-        } else if (actorType == com.zxp.dormrepair.statemachine.ActorType.WORKER) {
+        } else if (actorType == ActorType.WORKER) {
             query.eq("worker_id", actorId);
         }
         applyStatusFilter(query, status);
         Long count = orders.selectCount(query);
         int total = count == null ? 0 : count.intValue();
-        int from = Math.min(total, (safePage - 1) * safeSize);
+        int from = (int) Math.min(total, (long) (safePage - 1) * safeSize);
         List<WorkOrder> items = from >= total ? List.of() : orders.selectList(query
                 .orderByDesc("created_at").orderByDesc("no")
                 .last("LIMIT " + safeSize + " OFFSET " + from));
-        items.forEach(this::fill);
         return new Page(items, total, safePage, safeSize);
     }
 

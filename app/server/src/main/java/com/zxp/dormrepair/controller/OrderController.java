@@ -4,6 +4,7 @@ import com.zxp.dormrepair.common.ApiResponses;
 import com.zxp.dormrepair.common.BizException;
 import com.zxp.dormrepair.domain.Actor;
 import com.zxp.dormrepair.domain.OrderEventLog;
+import com.zxp.dormrepair.dto.OrderSummaryView;
 import com.zxp.dormrepair.dto.OrderView;
 import com.zxp.dormrepair.dto.ReworkRequestCreate;
 import com.zxp.dormrepair.dto.ReworkReviewRequest;
@@ -83,13 +84,19 @@ public class OrderController {
      * 楼栋级进楼打卡：界面上一次点击，背后每条 ASSIGNED 的单各生成一条 ARRIVE。
      * 已经在修的进 skipped，不让师傅为了"打个卡"被迫多按几次。
      */
-    @PostMapping("/buildings/{id}/arrive")
-    public Map<String, Object> arriveBuilding(@PathVariable String id, HttpServletRequest http) {
-        return ApiResponses.ok(orders.arriveBuilding(id,
-                com.zxp.dormrepair.common.ActorResolver.require(actor(http),
-                        com.zxp.dormrepair.statemachine.ActorType.WORKER,
-                        com.zxp.dormrepair.statemachine.ActorType.ADMIN)));
+    public record ArrivalBatch(Map<String, Integer> selection) {
     }
+
+    @PostMapping("/buildings/{id}/arrive")
+    public Map<String, Object> arriveBuilding(@PathVariable String id,
+                                              @RequestBody(required = false) ArrivalBatch batch,
+                                              HttpServletRequest http) {
+        var worker = com.zxp.dormrepair.common.ActorResolver.require(actor(http),
+                com.zxp.dormrepair.statemachine.ActorType.WORKER,
+                com.zxp.dormrepair.statemachine.ActorType.ADMIN);
+        return ApiResponses.ok(orders.arriveBuilding(id, worker, batch == null ? null : batch.selection()));
+    }
+
     @PostMapping("/orders/{no}/no-show")
     public Map<String, Object> noShow(@PathVariable String no,
                                       @RequestBody(required = false) TransitRequest req,
@@ -210,13 +217,17 @@ public class OrderController {
     public Map<String, Object> list(@RequestParam(required = false) String status,
                                     @RequestParam(defaultValue = "1") int page,
                                     @RequestParam(defaultValue = "50") int pageSize,
+                                    @RequestParam(required = false) String view,
                                     HttpServletRequest http) {
-        com.zxp.dormrepair.common.ActorResolver.require(actor(http),
+        var admin = com.zxp.dormrepair.common.ActorResolver.require(actor(http),
                 com.zxp.dormrepair.statemachine.ActorType.ADMIN);
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(pageSize, 200));
-        var result = orders.page(status, safePage, safeSize);
-        List<OrderView> items = result.items().stream().map(OrderView::of).toList();
+        boolean summary = "summary".equals(view);
+        var result = summary ? orders.summarizeOrders(admin, status, safePage, safeSize)
+                : orders.page(status, safePage, safeSize);
+        var items = summary ? result.items().stream().map(order -> OrderSummaryView.of(order, admin)).toList()
+                : result.items().stream().map(OrderView::of).toList();
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("items", items);
         out.put("total", result.total());

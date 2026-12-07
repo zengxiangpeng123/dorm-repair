@@ -123,8 +123,8 @@ public class TimerService {
 
     private boolean push(WorkOrder o, OrderEvent event, String note, java.util.function.Consumer<WorkOrder> patch) {
         try {
-            // 定时任务不认客户端的 version；失败一般是这一单刚好被人动了，下一轮会重来
-            state.transit(o.getNo(), event, SYSTEM, note, null, patch);
+            // 同时校验做过到期与待审判断的快照，冲突由下一轮重新判断。
+            state.transit(o.getNo(), event, SYSTEM, note, o.getVersion(), patch);
             return true;
         } catch (RuntimeException e) {
             log.debug("定时推进 {} 失败：{}", o.getNo(), e.getMessage());
@@ -158,7 +158,7 @@ public class TimerService {
                 }
             }
             String at = TimeUtil.now();
-            state.transit(no, event, SYSTEM, "手动触发：超时自动验收", null, x -> {
+            state.transit(no, event, SYSTEM, "手动触发：超时自动验收", o.getVersion(), x -> {
                 x.setSignAt(at);
                 x.setArchiveDueAt(plusDays(at, config.archiveDays()));
             });
@@ -174,7 +174,7 @@ public class TimerService {
                             "归档倒计时还没走完，到期时间是 " + TimeUtil.fmt(due), "T2_NOT_DUE");
                 }
             }
-            state.transit(no, event, SYSTEM, "手动触发：满期归档", null, x -> x.setClosedAt(TimeUtil.now()));
+            state.transit(no, event, SYSTEM, "手动触发：满期归档", o.getVersion(), x -> x.setClosedAt(TimeUtil.now()));
         } else {
             throw com.zxp.dormrepair.common.BizException.badRequest("这个接口只接受 AUTO_ACCEPT 与 ARCHIVE");
         }

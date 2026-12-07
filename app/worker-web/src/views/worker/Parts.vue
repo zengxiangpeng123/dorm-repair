@@ -48,7 +48,7 @@ onMounted(load)
         <div class="row">
           <Plate :room="o.room" :floor="o.floor" status="PARTS" />
           <div>
-            <div class="rno">{{ o.floor }}F-{{ o.room }}</div>
+            <div class="rno">{{ o.building }} {{ o.floor }}F-{{ o.room }}</div>
             <div class="tiny muted num">{{ o.no }}</div>
           </div>
         </div>
@@ -70,7 +70,7 @@ onMounted(load)
     </div>
 
     <div v-if="!loading && !list.length" class="card empty">
-      现在没有等配件的单。缺件时在单间作业里登记，管理员确认到货后，这单会回队列。
+      暂无待件工单。管理员确认到货后，工单会返回任务队列。
     </div>
 
     <div class="note" style="margin-top: 12px">

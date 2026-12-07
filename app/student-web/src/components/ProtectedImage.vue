@@ -29,6 +29,23 @@ onBeforeUnmount(() => { if (objectUrl) URL.revokeObjectURL(objectUrl) })
 </script>
 
 <template>
-  <img v-if="url" :src="url" :alt="alt" />
-  <template v-else><span>📷</span><span>{{ alt }}</span></template>
+  <span class="protected-image">
+    <img v-if="url" :src="url" :alt="alt" />
+    <span v-else class="protected-image-fallback"><span aria-hidden="true">📷</span><span>{{ alt }}</span></span>
+  </span>
 </template>
+
+<style scoped>
+.protected-image { display: block; width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }
+.protected-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.protected-image-fallback {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #68768a;
+  font-size: 12px;
+}
+</style>

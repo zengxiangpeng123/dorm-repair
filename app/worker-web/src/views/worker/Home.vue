@@ -16,7 +16,6 @@ const todo = ref(null)
 const meta = ref(null)
 const loading = ref(true)
 const err = ref('')
-const busy = ref(false)
 
 const ORDER = { REPAIRING: 0, ASSIGNED: 1, PARTS: 2, PENDING: 3 }
 const hasCancelRequest = (o) => (o.events || []).some((e) => e.event === 'CANCEL_REQUEST')
@@ -54,33 +53,6 @@ async function load () {
   }
 }
 
-async function arriveBatch () {
-  if (!main.value) return
-  busy.value = true
-  err.value = ''
-  try {
-    const r = await workerApi.arriveBuilding(main.value.buildingId, {})
-    const ok = (r.ok || []).length
-    const skipped = (r.skipped || []).length
-    await load()
-    alertSkip(ok, skipped)
-  } catch (e) {
-    err.value = describeError(e)
-  } finally {
-    busy.value = false
-  }
-}
-
-function alertSkip (ok, skipped) {
-  // 用最笨的办法报结果：一次点击打进几单，本来就是一目了然的事
-  window.setTimeout(() => {}, 0)
-  toast.value = `已打卡 ${ok} 单${skipped ? `，${skipped} 单已在楼内跳过` : ''}`
-  window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => { toast.value = '' }, 2600)
-}
-const toast = ref('')
-let toastTimer = null
-
 onMounted(load)
 </script>
 
@@ -93,12 +65,6 @@ onMounted(load)
       </div>
       <div class="badge">{{ arrived ? '已在楼内' : '还没进楼' }}</div>
     </div>
-    <div class="tally">
-      <div><div class="n num">{{ summary.todo }}</div><div class="k">待我上门</div></div>
-      <div><div class="n num">{{ summary.repairing }}</div><div class="k">正在修</div></div>
-      <div><div class="n num">{{ summary.parts }}</div><div class="k">等配件</div></div>
-      <div><div class="n num">{{ doneCount }}</div><div class="k">本楼已完</div></div>
-    </div>
   </header>
 
   <div class="body has-dock">
@@ -106,7 +72,7 @@ onMounted(load)
 
     <div v-if="next" class="card next">
       <div class="between">
-        <span class="tiny muted">下一间</span>
+        <span class="tiny muted">当前优先任务</span>
         <StatusPill :status="next.status" />
       </div>
       <div class="nx">
@@ -121,18 +87,25 @@ onMounted(load)
         </div>
       </div>
       <button class="go" @click="router.push(`/worker/task/${next.no}`)">
-        {{ next.status === 'REPAIRING' ? '进去接着修' : next.status === 'ASSIGNED' ? '到门打卡' : '打开这单' }}
+        {{ next.status === 'REPAIRING' ? '继续维修' : next.status === 'ASSIGNED' ? '到门打卡' : '查看任务' }}
       </button>
     </div>
 
     <div v-else-if="!loading" class="card empty">
-      本楼没有要上楼的活。等学生报修，系统会自己派过来。
+      本楼暂无待处理任务。
+    </div>
+
+    <div class="tally card" aria-label="任务统计">
+      <div><div class="n num">{{ summary.todo }}</div><div class="k">待我上门</div></div>
+      <div><div class="n num">{{ summary.repairing }}</div><div class="k">正在修</div></div>
+      <div><div class="n num">{{ summary.parts }}</div><div class="k">等配件</div></div>
+      <div><div class="n num">{{ doneCount }}</div><div class="k">本楼已完</div></div>
     </div>
 
     <div class="section-title" v-if="queue.length > 1">本楼还有 {{ queue.length - 1 }} 单</div>
-    <div
+    <router-link
       v-for="o in queue.slice(1)" :key="o.no" class="ticket" :data-st="o.status"
-      @click="router.push(`/worker/task/${o.no}`)"
+      :to="`/worker/task/${o.no}`"
     >
       <Plate :room="o.room" :floor="o.floor" :status="o.status" />
       <div class="tx">
@@ -144,26 +117,31 @@ onMounted(load)
         <div class="r3">{{ o.category }} · {{ o.level }} · {{ shortWindow(o.window) || '全天' }}</div>
         <div v-if="hasCancelRequest(o)" class="tiny" style="color: var(--orange); margin-top: 3px">学生申请撤销，等管理员定</div>
       </div>
+    </router-link>
+    <div class="tip" data-tone="info">
+      进入本楼清单后，勾选本次实际到门的工单。学生只会看到已确认到门的那几单。
     </div>
   </div>
 
   <div class="dock">
-    <button v-if="!arrived" class="dbtn primary" :disabled="busy" @click="arriveBatch">
-      {{ busy ? '打卡中…' : `进楼打卡 · ${main?.buildingName || '本楼'}` }}
+    <button v-if="!arrived" class="dbtn primary" :disabled="!main"
+            @click="router.push({ path: '/worker/building', query: { building: main?.buildingId } })">
+      {{ `选择到门工单 · ${main?.buildingName || '本楼'}` }}
     </button>
     <button v-else class="dbtn" @click="router.push('/worker/building')">看本楼清单</button>
   </div>
 
-  <div class="tip" data-tone="info">
-    进楼打卡一次，本批的单一起记「到门」。学生看到的就是"师傅已进楼"。
-  </div>
 
-  <div v-if="toast" class="toast">{{ toast }}</div>
 
   <BottomNav role="worker" />
 </template>
 
 <style scoped>
+.ticket { color: inherit; text-decoration: none; }
+.tally { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; text-align: center; }
+.tally .n { font-size: 20px; font-weight: 700; }
+.tally .k { font-size: 11px; }
+
 .worktop { background: var(--navy); color: #fff; padding: 16px 16px 18px; }
 .badge { font-size: 11px; padding: 4px 9px; border-radius: 999px; background: rgba(255,255,255,.14); }
 .err { color: var(--danger); font-size: 13px; }
@@ -198,10 +176,5 @@ onMounted(load)
 .tip {
   margin: 0 16px 12px; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.6;
   background: #eff4ff; border: 1px solid #d1e0ff; color: #1a3fa8;
-}
-.toast {
-  position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(var(--nav-h) + 76px); background: rgba(11,21,36,.92); color: #fff;
-  padding: 9px 14px; border-radius: 10px; font-size: 13px; z-index: 40;
 }
 </style>

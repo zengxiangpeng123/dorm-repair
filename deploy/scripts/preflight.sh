@@ -54,7 +54,7 @@ backup_user="$(grep -E '^BACKUP_DB_USER=' "$ENV_FILE" | tail -n1 | cut -d= -f2-)
 [ "$db_user" != "$backup_user" ] || fail "BACKUP_DB_USER must be a dedicated backup account, not the runtime DB_USER"
 migration_user="$(grep -E '^MIGRATION_DB_USER=' "$ENV_FILE" | tail -n1 | cut -d= -f2-)"
 [ "$migration_user" != "$db_user" ] && [ "$migration_user" != "$backup_user" ] || fail "MIGRATION_DB_USER must be distinct from DB_USER and BACKUP_DB_USER"
-expected_model="raccoon/sn-deepseek-v4-1-flash-1017"
+expected_model="agnes-3.0-flash"
 ai_model="$(grep -E '^AI_MODEL=' "$ENV_FILE" | tail -n1 | cut -d= -f2-)"
 [ "$ai_model" = "$expected_model" ] || fail "AI_MODEL must be $expected_model"
 ai_base_url="$(grep -E '^AI_BASE_URL=' "$ENV_FILE" | tail -n1 | cut -d= -f2-)"

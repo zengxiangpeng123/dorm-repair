@@ -1,6 +1,5 @@
 package com.zxp.dormrepair.service;
 
-import com.zxp.dormrepair.common.BizException;
 import com.zxp.dormrepair.common.TimeUtil;
 import com.zxp.dormrepair.domain.AiReviewTask;
 import com.zxp.dormrepair.domain.AiReviewTaskStatus;
@@ -8,17 +7,19 @@ import com.zxp.dormrepair.domain.WorkOrder;
 import com.zxp.dormrepair.statemachine.OrderStatus;
 import com.zxp.dormrepair.store.AiReviewTaskRepository;
 import com.zxp.dormrepair.store.OrderRepository;
-import com.zxp.dormrepair.store.ScheduledTaskLock;
-import java.util.Set;
 import jakarta.annotation.PreDestroy;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -35,22 +36,33 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class AiReviewService {
 
+    private static final java.util.Set<String> RETRYABLE_ERRORS = java.util.Set.of(
+            "AI_UNAVAILABLE", "AI_TIMEOUT", "AI_RATE_LIMITED", "AI_UPSTREAM_ERROR");
     private static final Logger log = LoggerFactory.getLogger(AiReviewService.class);
 
     private final AiClient ai;
     private final OrderRepository store;
     private final AiReviewTaskRepository tasks;
-    private final ScheduledTaskLock taskLock;
+    private final AiRiskReviewService riskReviews;
+    private final TransactionTemplate transaction;
+    private final Semaphore slots = new Semaphore(2);
     private final ExecutorService pool;
     @org.springframework.beans.factory.annotation.Value("${app.ai.review-claim-timeout-minutes:30}")
     private long reviewClaimTimeoutMinutes = 30;
+    @org.springframework.beans.factory.annotation.Value("${app.ai.review-max-attempts:3}")
+    private int reviewMaxAttempts = 3;
+    @org.springframework.beans.factory.annotation.Value("${app.ai.auto-apply:false}")
+    private boolean autoApply;
+    @org.springframework.beans.factory.annotation.Value("${app.ai.review-enabled:true}")
+    private boolean reviewEnabled = true;
 
     public AiReviewService(AiClient ai, OrderRepository store, AiReviewTaskRepository tasks,
-                           ScheduledTaskLock taskLock) {
+                           AiRiskReviewService riskReviews, PlatformTransactionManager transactionManager) {
         this.ai = ai;
         this.store = store;
         this.tasks = tasks;
-        this.taskLock = taskLock;
+        this.riskReviews = riskReviews;
+        this.transaction = new TransactionTemplate(transactionManager);
         AtomicInteger seq = new AtomicInteger();
         ThreadFactory tf = r -> {
             Thread t = new Thread(r, "ai-review-" + seq.incrementAndGet());
@@ -74,13 +86,20 @@ public class AiReviewService {
 
     /** 显式传入任务快照版本；调用方必须在所有同步建单动作完成后取值。 */
     public void review(String no, int orderVersion, String desc) {
-        String inputHash = sha256(desc == null ? "" : desc);
-        Runnable submit = () -> {
+        if (!reviewEnabled) {
+            return;
+        }
+        String inputHash = inputHash(desc);
+        boolean hasTransaction = TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive();
+        Runnable submit;
+        if (hasTransaction && !tasks.participatesInTransaction()) {
+            submit = () -> submitTask(tasks.create(no, orderVersion, inputHash, ai.model(), ai.provider()).id());
+        } else {
             AiReviewTask task = tasks.create(no, orderVersion, inputHash, ai.model(), ai.provider());
-            pool.submit(() -> runTask(task, desc));
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()
-                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            submit = () -> submitTask(task.id());
+        }
+        if (hasTransaction) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
@@ -92,82 +111,157 @@ public class AiReviewService {
         }
     }
 
+    /** 每次仅提交有空闲处理位的任务，未提交任务留在数据库中供轮询。 */
+    private void submitTask(String id) {
+        if (!reviewEnabled || !slots.tryAcquire()) {
+            return;
+        }
+        try {
+            pool.execute(() -> {
+                try {
+                    tasks.find(id).ifPresent(task -> {
+                        var order = store.get(task.orderNo());
+                        var desc = order == null || order.getDescription() == null ? "" : order.getDescription();
+                        if (order == null || !inputHash(desc).equals(task.inputHash())) {
+                            long now = TimeUtil.nowMs();
+                            tasks.claim(id, now, now + leaseMillis()).ifPresent(claim ->
+                                    tasks.finishClaim(id, claim.token(), AiReviewTaskStatus.SUPERSEDED,
+                                            "STALE_ORDER", "工单描述已变化或已删除",
+                                            null, null, null, null, null, 0));
+                            return;
+                        }
+                        runTask(task, desc);
+                    });
+                } catch (RuntimeException e) {
+                    log.warn("读取 AI 任务 {} 失败，保留任务等待恢复", id, e);
+                } finally {
+                    slots.release();
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            slots.release();
+        }
+    }
+
     /** 同步执行一次已创建任务，供后台线程和确定性测试共用。 */
     public void runTask(AiReviewTask task, String desc) {
+        long now = TimeUtil.nowMs();
+        var claim = tasks.claim(task.id(), now, now + leaseMillis()).orElse(null);
+        if (claim == null) {
+            return;
+        }
         String no = task.orderNo();
-        {
-            int attempts = 1;
-            try {
-                try {
-                    tasks.markRunning(task.id(), attempts);
-                } catch (BizException e) {
-                    log.debug("AI 复核 {}：任务已被其他实例处理，跳过", no);
-                    return;
-                }
-                AiClient.Verdict v = ai.classify(desc);
-                attempts = Math.max(1, v.attempts());
-                AiReviewTaskStatus resultStatus = v.fallback()
-                        ? AiReviewTaskStatus.FALLBACK : AiReviewTaskStatus.SUCCEEDED;
-                tasks.markResult(task.id(), resultStatus, attempts, v.errorCode(), v.errorMessage(),
-                        v.category(), v.level(), v.confidence(), v.basis(), v.source(), v.latencyMs());
-                if (v.fallback()) {
-                    log.debug("AI 复核 {}：模型没给结果，保留规则定级", no);
-                    return;
-                }
-                WorkOrder cur = store.get(no);
-                if (cur == null || !Set.of(OrderStatus.PENDING, OrderStatus.ASSIGNED)
-                        .contains(cur.getStatus())) {
-                    tasks.markSuperseded(task.id(), "工单已进入后续状态");
-                    log.debug("AI 复核 {}：工单已进入后续阶段，丢弃晚到结果", no);
-                    return;
-                }
-                if (cur.getVersion() != task.orderVersion()) {
-                    tasks.markSuperseded(task.id(), "工单版本已变化");
-                    log.debug("AI 复核 {}：任务版本 {} 已过期，当前 {}", no, task.orderVersion(), cur.getVersion());
-                    return;
-                }
-                boolean ok = store.update(no, task.orderVersion(), o -> {
-                    o.setCategory(v.category());
-                    o.setLevel(v.level());
-                    o.setAiBasis(v.basis());
-                    o.setLevelSource("AI");
-                });
-                if (ok) tasks.markApplied(task.id(), TimeUtil.now());
-                else tasks.markSuperseded(task.id(), "CAS 写回失败");
-                log.info("AI 复核 {} -> {} / {}（{}）", no, v.category(), v.level(),
-                        ok ? "已写回" : "写回失败");
-            } catch (Exception e) {
-                try {
-                    tasks.markResult(task.id(), AiReviewTaskStatus.FAILED, attempts, "AI_REVIEW_EXCEPTION",
-                            e.toString(), null, null, null, null, null, 0L);
-                } catch (BizException stateChanged) {
-                    log.debug("AI 复核 {}：任务已由其他实例结束，不再覆盖状态", no);
-                }
-                log.warn("AI 复核 {} 出错，保留规则定级：{}", no, e.toString());
+        try {
+            AiClient.Verdict v = ai.classify(desc);
+            if (v == null || (!v.fallback() && !valid(v))) {
+                tasks.finishClaim(task.id(), claim.token(), AiReviewTaskStatus.FAILED, "AI_INVALID_OUTPUT",
+                        "定级字段无效", null, null, null, null, null, 0);
+                return;
             }
+            String error = v.errorCode();
+            if (v.fallback() && error != null && RETRYABLE_ERRORS.contains(error)
+                    && retry(claim, error, v.errorMessage())) {
+                return;
+            }
+            try {
+                transaction.executeWithoutResult(ignored -> recordResult(claim, v));
+            } catch (org.springframework.dao.TransientDataAccessException
+                     | org.springframework.dao.RecoverableDataAccessException
+                     | org.springframework.transaction.CannotCreateTransactionException e) {
+                try {
+                    if (!retry(claim, "AI_RESULT_PERSISTENCE", e.getClass().getSimpleName())) {
+                        tasks.finishClaim(task.id(), claim.token(), AiReviewTaskStatus.FAILED, "AI_RESULT_PERSISTENCE",
+                                e.getClass().getSimpleName(), null, null, null, null, null, 0L);
+                    }
+                } catch (RuntimeException retryFailure) {
+                    log.warn("AI 任务 {} 暂时无法重新排队，等待租约到期", task.id(), retryFailure);
+                }
+            }
+        } catch (Exception e) {
+            tasks.finishClaim(task.id(), claim.token(), AiReviewTaskStatus.FAILED, "AI_REVIEW_EXCEPTION",
+                    e.getClass().getSimpleName(), null, null, null, null, null, 0L);
+            log.warn("AI 复核 {} 出错，保留规则定级", no, e);
         }
     }
 
-    /** 定期收口进程崩溃后遗留的复核任务；不重放模型，保留规则定级。 */
-    @Scheduled(fixedDelay = 600000L, initialDelay = 60000L)
-    public void failStaleTasks() {
-        boolean ran = taskLock.runExclusive("ai-review-cleanup", 0, () -> {
-            String staleBefore = TimeUtil.fmt(TimeUtil.nowMs()
-                    - Math.max(1, reviewClaimTimeoutMinutes) * 60_000L);
-            int failed = tasks.failStale(staleBefore, "AI_REVIEW_ABANDONED",
-                    "AI 复核任务超时未完成，进程可能已中断；已保留规则定级");
-            if (failed > 0) log.warn("已将 {} 个中断的 AI 复核任务标记为 FAILED", failed);
+    private boolean retry(AiReviewTaskRepository.Claim claim, String code, String message) {
+        if (claim.task().attempts() >= Math.max(1, reviewMaxAttempts)) {
+            return false;
+        }
+        long delay = Math.min(60_000L, 5_000L * claim.task().attempts());
+        tasks.retryClaim(claim.task().id(), claim.token(), TimeUtil.nowMs() + delay, code, message);
+        return true;
+    }
+
+    private void recordResult(AiReviewTaskRepository.Claim claim, AiClient.Verdict v) {
+        AiReviewTask task = claim.task();
+        String no = task.orderNo();
+        AiReviewTaskStatus resultStatus = v.fallback()
+                ? AiReviewTaskStatus.FALLBACK : AiReviewTaskStatus.SUCCEEDED;
+        if (!tasks.finishClaim(task.id(), claim.token(), resultStatus, v.errorCode(), v.errorMessage(),
+                v.category(), v.level(), v.confidence(), v.basis(), v.source(), v.latencyMs())) {
+            return;
+        }
+        if (v.fallback()) {
+            log.debug("AI 复核 {}：模型没给结果，保留规则定级", no);
+            return;
+        }
+        WorkOrder cur = store.get(no);
+        if (cur == null || !AiRiskReviewService.eligible(cur.getStatus())
+                || !inputHash(cur.getDescription()).equals(task.inputHash())) {
+            tasks.markSuperseded(task.id(), "工单已结束或故障描述已变化");
+            return;
+        }
+        if (AiRiskReviewService.escalates(cur.getLevel(), v.level())) {
+            riskReviews.enqueue(task, cur.getLevel());
+            return;
+        }
+        if (cur.getVersion() != task.orderVersion()) {
+            tasks.markSuperseded(task.id(), "工单版本已变化");
+            return;
+        }
+        if (!autoApply || cur.getStatus() != OrderStatus.PENDING || "紧急".equals(cur.getLevel())
+                || (java.util.Objects.equals(cur.getCategory(), v.category())
+                    && java.util.Objects.equals(cur.getLevel(), v.level()))) {
+            return;
+        }
+        boolean ok = store.update(no, task.orderVersion(), o -> {
+            o.setCategory(v.category());
+            o.setLevel(v.level());
+            o.setAiBasis(v.basis());
+            o.setLevelSource("AI");
         });
-        if (!ran) {
-            log.debug("AI 复核收口：其他实例正在执行，本轮跳过");
+        if (ok) tasks.markApplied(task.id(), TimeUtil.now());
+        else tasks.markSuperseded(task.id(), "CAS 写回失败");
+        log.info("AI 复核 {} -> {} / {}（{}）", no, v.category(), v.level(),
+                ok ? "已写回" : "写回失败");
+    }
+
+    @Scheduled(fixedDelayString = "${app.ai.review-poll-millis:5000}", initialDelay = 5000L)
+    public void recoverTasks() {
+        int available = slots.availablePermits();
+        if (reviewEnabled && available > 0) {
+            tasks.recoverable(TimeUtil.nowMs(), available).forEach(this::submitTask);
         }
     }
 
-    private static String sha256(String text) {
+    private long leaseMillis() {
+        return Math.max(1, reviewClaimTimeoutMinutes) * 60_000L;
+    }
+
+    private boolean valid(AiClient.Verdict verdict) {
+        return verdict.category() != null && verdict.level() != null
+                && java.util.List.of("给排水", "电气", "电器", "门窗家具", "网络").contains(verdict.category())
+                && java.util.List.of("普通", "较急", "紧急").contains(verdict.level())
+                && Double.isFinite(verdict.confidence()) && verdict.confidence() >= 0 && verdict.confidence() <= 1
+                && verdict.basis() != null && verdict.basis().length() <= 300;
+    }
+
+    static String inputHash(String text) {
         try {
             return java.util.HexFormat.of().formatHex(
                     java.security.MessageDigest.getInstance("SHA-256")
-                            .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                            .digest((text == null ? "" : text).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 不可用", e);
         }

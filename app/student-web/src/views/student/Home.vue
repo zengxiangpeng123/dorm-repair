@@ -59,7 +59,15 @@ onUnmounted(() => clearInterval(timer))
   <div class="body">
     <p v-if="err" class="err">{{ err }}</p>
 
-    <div v-if="current" class="card cur" @click="router.push(`/student/detail/${current.no}`)">
+    <button class="big-cta" @click="router.push('/student/new')">
+      <span class="plus">＋</span>
+      <span>
+        <b>发起报修</b>
+        <em>描述故障并上传现场照片</em>
+      </span>
+    </button>
+
+    <router-link v-if="current" class="card cur" :to="`/student/detail/${current.no}`">
       <div class="card-hd">
         <h3>{{ current.building }} {{ current.floor }}F-{{ current.room }}</h3>
         <div class="row">
@@ -77,24 +85,16 @@ onUnmounted(() => clearInterval(timer))
         <span>{{ current.timers.t1 ? '验收倒计时' : '归档倒计时' }}</span>
         <b>{{ leftOf(current) }}</b>
       </div>
-    </div>
+    </router-link>
 
     <div v-else-if="!loading" class="card empty">
-      现在没有在办的报修。有东西坏了就报一单，师傅会自己看到。
+      当前没有在办报修。
     </div>
 
-    <button class="big-cta" @click="router.push('/student/new')">
-      <span class="plus">＋</span>
-      <span>
-        <b>我要报修</b>
-        <em>拍一张、说一句，剩下的它自己跑</em>
-      </span>
-    </button>
-
     <div v-if="recent.length" class="section-title">最近的报修</div>
-    <div
+    <router-link
       v-for="o in recent" :key="o.no" class="ticket" :data-st="o.status"
-      @click="router.push(`/student/detail/${o.no}`)"
+      :to="`/student/detail/${o.no}`"
     >
       <div class="tx">
         <div class="r1">
@@ -104,13 +104,15 @@ onUnmounted(() => clearInterval(timer))
         <div class="r2">{{ o.desc }}</div>
         <div class="r3">{{ o.no }} · {{ o.category }} · {{ o.level }}</div>
       </div>
-    </div>
+    </router-link>
   </div>
 
   <BottomNav role="student" />
 </template>
 
 <style scoped>
+.cur, .ticket { color: inherit; text-decoration: none; }
+.cur { display: block; }
 .top { padding: 12px 16px 10px; }
 .name { font-size: 18px; font-weight: 700; }
 .switch {

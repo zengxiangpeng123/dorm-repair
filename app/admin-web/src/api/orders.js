@@ -12,6 +12,8 @@ export const adminApi = {
   saveConfig: (body) => api.put('/admin/config', body),
   reworkReviews: () => api.get('/admin/rework-reviews'),
   aiReviews: (page = 1, pageSize = 50) => api.get('/admin/ai-reviews', { page, pageSize }),
+  riskReviews: () => api.get('/admin/ai-risk-reviews'),
+  decideRiskReview: (id, body) => api.post(`/admin/ai-risk-reviews/${id}/decision`, body),
   reworkReview: (no, body) => api.post(`/orders/${no}/rework-review`, body),
   adminCancel: (no, body) => api.post(`/orders/${no}/admin-cancel`, body),
   assignBuilding: (id, body = {}) => api.post(`/buildings/${id}/assign`, body),

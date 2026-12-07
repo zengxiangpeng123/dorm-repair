@@ -9,7 +9,7 @@
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M1 | Spring Boot 4 骨架 + 状态机内核 + 一条链 | ✅ JUnit 132 项 + 验收套件 |
+| M1 | Spring Boot 4 骨架 + 状态机内核 + 一条链 | ✅ JUnit 145 项 + 验收套件 |
 | M2 | MySQL 8 + MyBatis-Plus，三端人员分表与迁移版本管理 | ✅ 新库 21 表（含迁移记录表）、旧库迁移与重复执行验收 |
 | M3 | Python AI 定级服务，规则闸门与模型兜底 | ✅ 真实模型联调 + 31 项 pytest |
 | M4 | 学生、师傅、管理端三个独立 Vue 应用 | ✅ 三端构建与隔离检查通过 |
@@ -28,52 +28,57 @@
 
 五个进程：AI（Python 8001）、后端（Java 8082）、学生端（5173）、师傅端（5174）、管理端（5175）；三个前端均将 `/api` 代理到 8082。
 
-**Windows：双击 `start.bat`**，它会开两个窗口（AI + 后端）并打开 `/api/v1/health`。
-
-手工等价：
+**Windows 启动**。先初始化指定的数据库。用 Python 虚拟环境安装 `app/ai/requirements.txt`，然后在项目根目录启动。
 
 ```powershell
-# 1 AI 定级服务
-cd app\ai
-D:\develop\python-envs\dorm-ai\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8001
-
-# 2 后端（先建库，见下一节）
-cd app\server
-mvn -q -DskipTests package
-java -jar target\dorm-repair-server-1.0.0.jar
+$env:DB_NAME = 'dorm_repair_dev'
+$env:DB_USER = 'root'
+# 在当前终端设置实际的 DB_PASSWORD。
+$env:AI_PYTHON = (Get-Command python).Source
+$env:AI_MODE = 'rules'
+.\start.bat
 ```
 
-| 想改什么 | 怎么改 |
+`start.bat` 启动 Python AI 和 Java 后端。后端套件构建失败时停止脚本。AI 通过单独窗口运行，关掉对应窗口即可停止。后端就绪地址为 `/actuator/health/readiness`。演示接口需要显式设置 `APP_DEMO=true`。
+
+| 配置 | 环境变量 |
 |---|---|
-| 端口 | `server.port`（后端 8082）、`--port`（AI 8001）、`PORT`（前端） |
-| 数据库 | 环境变量 `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD`（`start.bat` 为本机开发显式设置 `root/123456`；直接运行 JAR 必须显式配置） |
-| 存储换内存 | `APP_STORE=memory`（只用于跑单测与临时演示，重启就没了） |
-| AI 不在本机 | `AI_SERVICE_URL`（默认 `http://127.0.0.1:8001`）、`AI_TIMEOUT_MS`（默认 1500）、`AI_REVIEW_TIMEOUT_MS`（默认 30000） |
+| 后端与 AI 端口 | `SERVER_PORT`、`AI_PORT`，默认 8082、8001 |
+| 前端开发端口 | `STUDENT_WEB_PORT`、`WORKER_WEB_PORT`、`ADMIN_WEB_PORT`，默认 5173、5174、5175 |
+| 前端代理 | `DORM_API_PROXY`，默认 `http://127.0.0.1:8082` |
+| 数据库 | `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD` |
+| AI | `AI_PYTHON`、`AI_SERVICE_URL`、`AI_TIMEOUT_MS`、`AI_REVIEW_TIMEOUT_MS` |
 
-### 建库（只需一次）
+### 初始化本地开发库
+
+先在 MySQL 创建独立数据库并授权。下面示例将结构导入当前 `DB_NAME`。执行演示数据导入前确认目标库可覆盖样本数据，脚本中的固定 `USE` 会在输入时移除。
 
 ```powershell
-$tmp = Join-Path $env:TEMP 'dormdb'; New-Item -ItemType Directory -Force $tmp | Out-Null
-Copy-Item app\server\src\main\resources\db\schema.sql $tmp
-Copy-Item app\server\src\main\resources\db\data.sql  $tmp
-& 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe' -uroot -p123456 --default-character-set=utf8mb4 -e "source $tmp/schema.sql"
-& 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe' -uroot -p123456 --default-character-set=utf8mb4 -e "source $tmp/data.sql"
+if ($env:DB_NAME -ne 'dorm_repair_dev' -or -not $env:DB_PASSWORD) { throw '请先设置独立开发库和凭据' }
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$env:MYSQL_PWD = $env:DB_PASSWORD
+try {
+    Get-Content app/server/src/main/resources/db/schema.sql -Raw -Encoding UTF8 |
+        mysql --host=127.0.0.1 --user=$env:DB_USER --default-character-set=utf8mb4 $env:DB_NAME
+    if ($LASTEXITCODE) { throw '结构导入失败' }
+    (Get-Content app/server/src/main/resources/db/data.sql -Raw -Encoding UTF8) -replace '(?m)^USE dorm_repair;', '' |
+        mysql --host=127.0.0.1 --user=$env:DB_USER --default-character-set=utf8mb4 $env:DB_NAME
+    if ($LASTEXITCODE) { throw '演示数据导入失败' }
+} finally {
+    Remove-Item Env:MYSQL_PWD
+}
 ```
 
-> `source` 打不开中文路径，所以先复制到 `%TEMP%` 再 source。
-
-重置演示数据：`POST /api/v1/demo/reset` → 清表 + 重灌 11 张样本单（含一条 `-R1`/`-R2` 返修链）。
-
----
+已有分表库的升级入口见 [迁移说明](deploy/scripts/README.md)。
 
 ### 前端（三个独立 Vue 应用）怎么起
 
-分别开三个终端，首次各自执行 `npm install`：
+分别开三个终端，首次各自执行 `npm ci`：
 
 ```powershell
-cd app\student-web; npm run dev   # http://localhost:5173
-cd app\worker-web;  npm run dev   # http://localhost:5174
-cd app\admin-web;   npm run dev   # http://localhost:5175
+cd app\student-web; npm run dev   # http://localhost:5173/student/
+cd app\worker-web;  npm run dev   # http://localhost:5174/worker/
+cd app\admin-web;   npm run dev   # http://localhost:5175/admin/
 ```
 
 三端使用不同 session key，可同时登录；共享的只有 `app\web\packages\contract` 中的状态/事件展示契约。构建前把 `$env:TEMP` 指到各应用 `.tmp`，再执行 `npm run build`。三端均设置 `strictPort`，端口被占用会直接失败，不会静默换端口。
@@ -83,13 +88,13 @@ cd app\admin-web;   npm run dev   # http://localhost:5175
 
 | 要证明的事 | 一条命令 | 期望 |
 |---|---|---|
-| 9 状态 14 转移，状态机与业务闭环回归 | `cd app\server; mvn -q test` | `Tests run: 132, Failures: 0, Errors: 0（2 skipped）` |
+| 9 状态 14 转移，状态机与业务闭环回归 | `cd app\server; mvn -q test` | `Tests run: 145, Failures: 0, Errors: 0（4 skipped）` |
 | 一条链真跑通（打真服务，不是 mock） | `pwsh -NoProfile -File app\server\tests\m1-chain.ps1` | `13 通过 / 0 失败` |
 | 重启之后数据还在（真 MySQL） | `pwsh -NoProfile -File app\server\tests\m2-mysql.ps1` | `16 通过 / 0 失败` |
 | AI 接上了；**杀掉 AI 之后建单仍成功**走兜底 | `pwsh -NoProfile -File app\server\tests\m3-ai.ps1` | `20 通过 / 0 失败` |
 | 新审查链 R1/R2、反复返修例外、最终关闭整条链 | `pwsh -NoProfile -File app\server\tests\m4-rework.ps1` | `26 通过 / 0 失败` |
 | 真 Bearer Token、三角色权限、system 令牌与越权 | `pwsh -NoProfile -File app\server\tests\m5-auth.ps1` | `36 通过 / 0 失败` |
-| AI 规则、分类器与 LLM 兜底 | `cd app\ai; <venv>\python.exe -m pytest -q` | `31 passed` |
+| AI 规则、匿名评测、分类器与 LLM 兜底 | `cd app\ai; <venv>\python.exe -m pytest -q` | `41 passed` |
 | 前端状态词、五步进度与倒计时 | `cd app\web; npm run test:unit` | `8 passed` |
 | 原型状态机与后端一致（离线也算得对） | `node prototype/tests/selftest.js prototype` | `34 通过 / 0 失败` |
 
@@ -180,7 +185,7 @@ cd app\admin-web;   npm run dev   # http://localhost:5175
 仍不能证明（诚实写在前面）：
 
 - 本地已完成 200 请求、并发 20 的读压测（P95 270.36 ms、错误率 0）；目标环境容量、持续压测与真实试点仍未完成；
-- 真模型：已接入 `raccoon/sn-deepseek-v4-1-flash-1017`，模型限流/超时/非法输出时自动退回规则；
+- 真模型：已接入 `agnes-3.0-flash`，模型限流/超时/非法输出时自动退回规则；
 - 真实上传：上传接口、私有文件读取、S3 兼容存储和孤儿清理已实现，生产桶尚未部署；
 - 多楼栋组织树：样本只有 B7/B8 两栋；
 - 界面：学生、师傅、管理端已拆成三个独立 Vue 应用，各自拥有入口、路由、会话、API 与构建；旧 `app\web` 不再作为正式入口。

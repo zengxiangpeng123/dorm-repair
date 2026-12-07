@@ -11,7 +11,7 @@ const roots = {
 const forbidden = {
   'student-web': ['/worker/', '/admin/', 'X-Actor', "role: 'system'", 'studentApi.assign', '/demo/', 'advance(', 'resetDemo', 'parts-arrived'],
   'worker-web': ['/student/', '/admin/', 'X-Actor', 'workerApi.assign', '/demo/', 'parts-arrived', "role: 'admin'"],
-  'admin-web': ['/student/', '/worker/', 'X-Actor', 'adminApi.assign', '/demo/', 'advance(', 'resetDemo']
+  'admin-web': ['/student/', '/worker/', 'X-Actor', /\badminApi\.assign\s*\(/, '/demo/', 'advance(', 'resetDemo']
 }
 let failed = false
 for (const [app, root] of Object.entries(roots)) {
@@ -28,7 +28,9 @@ for (const [app, root] of Object.entries(roots)) {
   for (const p of files) {
     const s = readFileSync(p, 'utf8')
     for (const token of forbidden[app]) {
-      if (s.includes(token)) hits.push(relative(root, p) + ' -> ' + token)
+      if (typeof token === 'string' ? s.includes(token) : token.test(s)) {
+      hits.push(relative(root, p) + ' -> ' + token)
+    }
     }
   }
   console.log(app, hits.length ? 'FAIL' : 'OK', hits.join('; '))
@@ -41,6 +43,7 @@ const builtApps = {
 }
 const allSessions = Object.values(builtApps).map((v) => v.session)
 for (const [app, own] of Object.entries(builtApps)) {
+  const assetBase = (process.env.VITE_APP_PREFIX || '') + own.route
   const dist = join(appRoot, app, 'dist')
   const index = join(dist, 'index.html')
   if (!existsSync(index)) {
@@ -52,13 +55,13 @@ for (const [app, own] of Object.entries(builtApps)) {
   const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
     .map((m) => m[1])
     .filter((url) => url.startsWith('/') || url.startsWith('./'))
-  const badBase = refs.filter((url) => url.startsWith('/') && !url.startsWith(own.route))
+  const badBase = refs.filter((url) => url.startsWith('/') && !url.startsWith(assetBase))
   const missing = refs.filter((url) => {
-    const local = url.startsWith(own.route) ? url.slice(own.route.length) : url.replace(/^\.?\//, '')
+    const local = url.startsWith(assetBase) ? url.slice(assetBase.length) : url.replace(/^\.?\//, '')
     return !existsSync(join(dist, local.split('?')[0]))
   })
   const mainRef = html.match(/src="([^"]+\.js)"/)?.[1]
-  const mainLocal = mainRef ? (mainRef.startsWith(own.route) ? mainRef.slice(own.route.length) : mainRef.replace(/^\.?\//, '')) : null
+  const mainLocal = mainRef ? (mainRef.startsWith(assetBase) ? mainRef.slice(assetBase.length) : mainRef.replace(/^\.?\//, '')) : null
   const mainFile = mainLocal ? join(dist, mainLocal) : null
   const mainText = mainFile && existsSync(mainFile) ? readFileSync(mainFile, 'utf8') : ''
   const wrongSessions = allSessions.filter((key) => key !== own.session && mainText.includes(key))

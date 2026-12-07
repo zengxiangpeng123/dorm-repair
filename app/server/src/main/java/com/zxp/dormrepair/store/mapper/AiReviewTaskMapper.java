@@ -9,6 +9,17 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface AiReviewTaskMapper extends BaseMapper<AiReviewTaskRow> {
+    @Update("""
+            UPDATE t_ai_review_task
+            SET status = 'RUNNING', attempts = attempts + 1,
+                claim_token = #{token}, lease_until_ms = #{leaseUntil}
+            WHERE id = #{id} AND (
+              status IN ('PENDING', 'RUNNING') AND (lease_until_ms IS NULL OR lease_until_ms <= #{now})
+            )
+            """)
+    int claim(@Param("id") String id, @Param("token") String token,
+              @Param("now") long now, @Param("leaseUntil") long leaseUntil);
+
     @Delete("DELETE FROM t_ai_review_task")
     int wipe();
 

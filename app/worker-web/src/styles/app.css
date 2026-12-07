@@ -3,12 +3,12 @@
 :root {
   --navy: #12294b;
   --navy-2: #1b3a63;
-  --orange: #ff5a1f;
+  --orange: #c2410c;
   --bg: #eff2f5;
   --card: #ffffff;
   --ink: #0b1524;
   --ink-2: #46536a;
-  --ink-3: #7b8798;
+  --ink-3: #5f6b7a;
   --line: #e3e8ee;
   --ok: #067647;
   --warn: #b54708;
@@ -36,6 +36,7 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 16px;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -140,8 +141,8 @@ body {
 .plate[data-st="VERIFYING"] { background: var(--violet); }
 .plate[data-st="REWORKING"] { background: var(--danger); }
 .plate[data-st="DONE"]      { background: var(--ok); }
-.plate[data-st="CLOSED"]    { background: #98a2b3; }
-.plate[data-st="CANCELLED"] { background: #98a2b3; }
+.plate[data-st="CLOSED"]    { background: #667085; }
+.plate[data-st="CANCELLED"] { background: #667085; }
 
 /* 时间线 */
 .tl { position: relative; padding-left: 18px; }
@@ -437,3 +438,8 @@ body.shot .dock {
 .card.rework-strip .tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .card.rework-strip .tx b { font-size: 13px; font-weight: 600; color: var(--ink); }
 .card.rework-strip .dbtn, .card.rework-strip .btn { flex: none; white-space: nowrap; }
+
+
+/* Mobile controls and room for the action bar above bottom navigation. */
+.top .back, .seg button, .dock .dbtn { min-height: 44px; }
+.in, .ta { font-size: 16px; }

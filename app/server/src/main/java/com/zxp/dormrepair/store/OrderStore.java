@@ -60,7 +60,7 @@ public class OrderStore implements OrderRepository {
                 out.add(copy(o));
             }
         }
-        out.sort(Comparator.comparing(WorkOrder::getCreatedAt).reversed());
+        out.sort(Comparator.comparing(WorkOrder::getCreatedAt).thenComparing(WorkOrder::getNo).reversed());
         return out;
     }
 
@@ -71,7 +71,7 @@ public class OrderStore implements OrderRepository {
                 .toList();
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, pageSize);
-        int from = Math.min(filtered.size(), (safePage - 1) * safeSize);
+        int from = (int) Math.min(filtered.size(), (long) (safePage - 1) * safeSize);
         int to = Math.min(filtered.size(), from + safeSize);
         return new Page(filtered.subList(from, to), filtered.size(), safePage, safeSize);
     }
@@ -89,7 +89,7 @@ public class OrderStore implements OrderRepository {
                 .toList();
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, pageSize);
-        int from = Math.min(filtered.size(), (safePage - 1) * safeSize);
+        int from = (int) Math.min(filtered.size(), (long) (safePage - 1) * safeSize);
         int to = Math.min(filtered.size(), from + safeSize);
         return new Page(filtered.subList(from, to), filtered.size(), safePage, safeSize);
     }

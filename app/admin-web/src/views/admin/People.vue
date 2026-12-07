@@ -1,9 +1,13 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { userApi } from '../../api/users'
+import { adminApi } from '../../api/orders'
 import { describeError } from '../../api/request'
 
+const props = defineProps({ embedded: { type: Boolean, default: false } })
 const users = ref([])
+const filterRole = ref('ALL')
+const ROLE_LABEL = { STUDENT: '学生', WORKER: '维修师傅', ADMIN: '管理员' }
 const meta = ref({ buildings: [] })
 const loading = ref(false)
 const busy = ref('')
@@ -13,11 +17,18 @@ const showCreate = ref(false)
 const resetUser = ref(null)
 const resetPassword = ref('')
 const form = reactive({ id: '', role: 'STUDENT', name: '', team: '', building: 'B7', room: '', phone: '', buildingsText: 'B7', password: '' })
+const filteredUsers = computed(() => filterRole.value === 'ALL' ? users.value : users.value.filter((user) => user.role === filterRole.value))
+const roleCounts = computed(() => ({
+  ALL: users.value.length,
+  STUDENT: users.value.filter((user) => user.role === 'STUDENT').length,
+  WORKER: users.value.filter((user) => user.role === 'WORKER').length,
+  ADMIN: users.value.filter((user) => user.role === 'ADMIN').length
+}))
 
 async function load () {
   loading.value = true
   try {
-    const [u, m] = await Promise.all([userApi.list(), (await import('../../api/orders')).adminApi.meta()])
+    const [u, m] = await Promise.all([userApi.list(), adminApi.meta()])
     users.value = u.items || []
     meta.value = m || { buildings: [] }
     err.value = ''
@@ -80,11 +91,12 @@ async function toggleActive (u) {
 }
 
 onMounted(load)
+defineExpose({ load })
 </script>
 
 <template>
-  <div class="people-page">
-    <header class="people-head">
+  <div :class="['people-page', { embedded: props.embedded }]">
+    <header v-if="!props.embedded" class="people-head">
       <div>
         <h1>人员管理</h1>
         <p>账号按学生、师傅、管理员分表保存；口令只保存哈希，创建后不会回显。</p>
@@ -92,16 +104,33 @@ onMounted(load)
       <button class="primary-btn" @click="openCreate">新增账号</button>
     </header>
 
-    <p v-if="err" class="err">{{ err }}</p>
+    <section v-else class="people-toolbar" aria-label="人员管理工具栏">
+      <div class="people-summary">
+        <div>
+          <b>账号目录</b>
+          <span>学生、师傅和管理员统一查看，角色与启停状态直接可见。</span>
+        </div>
+        <div class="role-filters" role="tablist" aria-label="按角色筛选">
+          <button v-for="item in [{ key: 'ALL', label: '全部' }, { key: 'STUDENT', label: '学生' }, { key: 'WORKER', label: '师傅' }, { key: 'ADMIN', label: '管理员' }]" :key="item.key"
+                  role="tab" :aria-selected="filterRole === item.key" :class="{ on: filterRole === item.key }"
+                  @click="filterRole = item.key">
+            {{ item.label }} <b>{{ roleCounts[item.key] }}</b>
+          </button>
+        </div>
+      </div>
+      <button class="primary-btn" @click="openCreate">＋ 新增账号</button>
+    </section>
+
+    <p v-if="err" class="err" role="alert">{{ err }}</p>
     <p v-if="ok" class="ok">{{ ok }}</p>
 
     <section class="people-card">
       <table>
         <thead><tr><th>账号</th><th>角色</th><th>姓名</th><th>班组/楼栋</th><th>电话</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>
-          <tr v-for="u in users" :key="u.id">
+          <tr v-for="u in filteredUsers" :key="u.id">
             <td class="mono">{{ u.id }}</td>
-            <td><span class="role">{{ u.role }}</span></td>
+            <td><span class="role" :data-role="u.role">{{ ROLE_LABEL[u.role] || u.role }}</span></td>
             <td>{{ u.name }}</td>
             <td>{{ u.team || u.building || '—' }}<span v-if="u.room"> / {{ u.room }}</span></td>
             <td>{{ u.phone || '—' }}</td>
@@ -115,7 +144,7 @@ onMounted(load)
           </tr>
         </tbody>
       </table>
-      <p v-if="!users.length && !loading" class="empty">暂无人员账号</p>
+      <p v-if="!filteredUsers.length && !loading" class="empty">{{ users.length ? '当前角色没有账号' : '暂无人员账号' }}</p>
     </section>
 
     <div v-if="showCreate" class="mask" @click.self="showCreate = false">
@@ -150,12 +179,24 @@ onMounted(load)
 
 <style scoped>
 .people-page { max-width: 1120px; margin: 0 auto; padding: 34px 28px; color: #0b1524; }
+.people-page.embedded { max-width: none; margin: 0; padding: 0; }
 .people-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+.people-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 14px; padding: 14px 16px; background: #fff; border-radius: 14px; box-shadow: 0 3px 14px #12294b14; }
+.people-summary { display: grid; gap: 10px; min-width: 0; }
+.people-summary > div:first-child { display: flex; align-items: baseline; gap: 10px; }
+.people-summary b { font-size: 15px; }
+.people-summary span { color: #667085; font-size: 12px; }
+.role-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.role-filters button { min-height: 34px; padding: 0 11px; border: 1px solid #e3e8ee; border-radius: 8px; background: #f8fafc; color: #475467; font: inherit; font-size: 12px; cursor: pointer; }
+.role-filters button b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.role-filters button.on { border-color: #b8c9ee; background: #eff4ff; color: #1b4ed8; }
 h1 { margin: 0; font-size: 26px; } .people-head p { margin: 7px 0 0; color: #667085; font-size: 13px; }
 .people-card { background: #fff; border-radius: 14px; box-shadow: 0 3px 14px #12294b14; overflow: auto; }
 table { width: 100%; border-collapse: collapse; } th,td { text-align: left; padding: 13px 16px; border-bottom: 1px solid #edf0f4; font-size: 13px; }
 th { color: #667085; font-weight: 600; background: #f8fafc; } .mono { font-family: ui-monospace, monospace; }
 .role { display: inline-block; padding: 3px 8px; border-radius: 999px; background: #eff4ff; color: #1b4ed8; font-size: 11px; font-weight: 650; }
+.role[data-role="WORKER"] { background: #fff7ed; color: #c2410c; }
+.role[data-role="ADMIN"] { background: #ecfdf3; color: #067647; }
 .primary-btn { border: 0; border-radius: 9px; background: #1b4ed8; color: #fff; padding: 10px 16px; cursor: pointer; font-weight: 650; }
 .text-btn { border: 0; background: transparent; color: #1b4ed8; cursor: pointer; padding: 5px; }
 .text-btn:disabled { color: #98a2b3; cursor: wait; }
@@ -171,5 +212,12 @@ th { color: #667085; font-weight: 600; background: #f8fafc; } .mono { font-famil
 .sheet h2 { margin: 0 0 5px; font-size: 19px; } .sheet label { display: grid; gap: 6px; font-size: 12px; color: #46536a; }
 .sheet input,.sheet select { border: 1px solid #d8dee8; border-radius: 8px; padding: 10px; font: inherit; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
-@media (max-width: 760px) { .people-page { padding: 20px 14px; } .people-head { align-items: flex-start; flex-direction: column; } th,td { padding: 11px 10px; white-space: nowrap; } }
+@media (max-width: 760px) {
+  .people-page { padding: 20px 14px; }
+  .people-page.embedded { padding: 0; }
+  .people-head { align-items: flex-start; flex-direction: column; }
+  .people-toolbar { align-items: flex-start; flex-direction: column; }
+  .people-summary > div:first-child { align-items: flex-start; flex-direction: column; gap: 2px; }
+  th,td { padding: 11px 10px; white-space: nowrap; }
+}
 </style>

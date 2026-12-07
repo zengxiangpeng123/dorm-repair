@@ -1,8 +1,10 @@
 package com.zxp.dormrepair.dto;
 
+import com.zxp.dormrepair.domain.Actor;
 import com.zxp.dormrepair.domain.OrderEventLog;
 import com.zxp.dormrepair.domain.ReworkReview;
 import com.zxp.dormrepair.domain.WorkOrder;
+import com.zxp.dormrepair.statemachine.OrderStatus;
 import com.zxp.dormrepair.statemachine.StateMachine;
 import java.math.BigDecimal;
 import java.util.List;
@@ -49,7 +51,13 @@ public record OrderView(
         List<String> allowed,
         List<OrderEventLog> events,
         CancelRequest cancelRequest,
-        ReworkReviewView reworkReview) {
+        ReworkReviewView reworkReview,
+        List<String> availableActions,
+        boolean verifyPaused,
+        String waitingReason,
+        String verifyDueAt,
+        String archiveDueAt,
+        boolean riskReviewPending) {
 
     public record ReworkReviewView(
             long id,
@@ -91,6 +99,22 @@ public record OrderView(
     }
 
     public static OrderView of(WorkOrder o, ReworkReview review) {
+        return of(o, review, null);
+    }
+
+    public static OrderView of(WorkOrder o, ReworkReview review, Actor actor) {
+        return of(o, review, actor, false);
+    }
+
+    public static OrderView of(WorkOrder o, ReworkReview review, Actor actor, boolean riskReviewPending) {
+        boolean verifyPaused = o.getStatus() == OrderStatus.VERIFYING
+                && review != null && "PENDING".equals(review.status());
+        CancelRequest cancel = cancelRequestOf(o);
+        String waitingReason = verifyPaused ? "REWORK_REVIEW_PENDING" : switch (o.getStatus()) {
+            case PENDING -> "AWAITING_ASSIGNMENT";
+            case PARTS -> "AWAITING_PARTS";
+            default -> null;
+        };
         return new OrderView(
                 o.getNo(),
                 o.getStatus().name(),
@@ -129,10 +153,12 @@ public record OrderView(
                 o.getReworkCount() == null ? 0 : o.getReworkCount(),
                 StateMachine.allowedEvents(o.getStatus()),
                 o.getEvents(),
-                cancelRequestOf(o),
+                cancel,
                 review == null ? null : new ReworkReviewView(
                         review.id(), review.attemptNo(), review.status(), review.reworkIndex(),
                         review.requestedBy(), review.requestReason(), review.requestedAt(),
-                        review.decidedBy(), review.decisionReason(), review.decidedAt()));
+                        review.decidedBy(), review.decisionReason(), review.decidedAt()),
+                OrderSummaryView.actions(o.getStatus(), actor, verifyPaused, cancel != null),
+                verifyPaused, waitingReason, o.getVerifyDueAt(), o.getArchiveDueAt(), riskReviewPending);
     }
 }

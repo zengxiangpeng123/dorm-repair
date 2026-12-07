@@ -45,7 +45,7 @@ Change state only through `OrderStateService.transit()` and define legal edges o
 
 ## Testing Guidelines
 
-Current verified baselines: Java 132 tests (2 external-service tests skipped), AI pytest 31, legacy frontend Vitest 8, prototype selftest 34. Regenerate delivery artifacts with `docs/tools/build_docs.py`, `build_extras.py`, `build_cg08.py`, then run `check_delivery.py`.
+Current verified baselines: Java 145 tests (4 external-service tests skipped by default), AI pytest 33, student frontend Vitest 2, legacy frontend Vitest 8, prototype selftest 34. External MySQL and MinIO tests are run separately with isolated services. Regenerate delivery artifacts with `docs/tools/build_docs.py`, `build_extras.py`, `build_cg08.py`, then run `check_delivery.py`.
 
 Use JUnit 5/MockMvc (`*Test.java`), Vitest (`*.test.js` or `*.spec.js`), and pytest (`test_*.py`). No coverage threshold is enforced. Test state transitions, optimistic locking, authorization, AI fallback, and rejected paths; rejected transitions must leave state unchanged. Never weaken assertions to make tests pass.
 

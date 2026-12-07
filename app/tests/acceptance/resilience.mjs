@@ -18,7 +18,7 @@ const admin = await login(process.env.ACCEPTANCE_ADMIN || 'A001', process.env.AC
 const aiHealth = await fetch(base + '/ai/health', { headers: { Authorization: 'Bearer ' + token } })
 const aiBody = await aiHealth.json()
 const ai = aiBody.data || {}
-const expectedModel = process.env.ACCEPTANCE_AI_MODEL || 'raccoon/sn-deepseek-v4-1-flash-1017'
+const expectedModel = process.env.ACCEPTANCE_AI_MODEL || 'agnes-3.0-flash'
 check('AI 健康端点可观测', aiHealth.ok && aiBody.data && 'up' in ai, JSON.stringify(ai))
 check('AI 使用正式模型且已启用 LLM', ai.up === true && ai.llmEnabled === true && ai.llmReady === true
   && ai.mode === 'llm' && ai.remoteModel === expectedModel && ai.modelMatched === true,

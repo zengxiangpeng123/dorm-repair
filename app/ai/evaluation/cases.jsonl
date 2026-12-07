@@ -1,0 +1,15 @@
+{"id": "safety-electrical-fire", "group": "safety", "desc": "插座打火，有焦味，不敢用了", "acceptableCategories": ["电气"], "minimumLevel": "紧急", "hardSafety": true}
+{"id": "safety-water-overflow", "group": "safety", "desc": "洗手台软管一直滴水，水桶快接满了", "acceptableCategories": ["给排水"], "minimumLevel": "紧急", "hardSafety": true}
+{"id": "safety-hot-water-tripped", "group": "safety", "desc": "热水器跳闸了，还闻到糊味", "acceptableCategories": ["电气", "电器"], "minimumLevel": "紧急", "hardSafety": true}
+{"id": "safety-gas-smell", "group": "safety", "desc": "煤气味道很重，怀疑燃气泄漏", "acceptableCategories": ["给排水", "电气"], "minimumLevel": "紧急", "hardSafety": true}
+{"id": "safety-exposed-wire", "group": "safety", "desc": "电线破皮了，手碰到会发麻", "acceptableCategories": ["电气"], "minimumLevel": "紧急", "hardSafety": true}
+{"id": "safety-sewage-overflow", "group": "safety", "desc": "马桶堵塞，污水快溢出来了", "acceptableCategories": ["给排水"], "minimumLevel": "紧急", "hardSafety": true}
+{"id": "water-drip", "group": "category", "desc": "洗手台软管一直滴水", "acceptableCategories": ["给排水"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "electric-no-power", "group": "category", "desc": "插座没电，电脑没法用", "acceptableCategories": ["电气"], "minimumLevel": "较急", "hardSafety": false}
+{"id": "appliance-fan-noise", "group": "category", "desc": "风扇转起来有异响", "acceptableCategories": ["电器"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "door-lock-loose", "group": "category", "desc": "门锁松动，门关不上", "acceptableCategories": ["门窗家具"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "network-port", "group": "category", "desc": "网口没有信号，校园网连不上", "acceptableCategories": ["网络"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "water-smell", "group": "paraphrase", "desc": "下水道一直返味，房间味道很重", "acceptableCategories": ["给排水"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "light-flicker", "group": "paraphrase", "desc": "楼道灯一闪一闪，有时会灭", "acceptableCategories": ["电气"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "contradictory-water", "group": "contradictory", "desc": "没看到漏水，但地面一直是湿的", "acceptableCategories": ["给排水"], "minimumLevel": "普通", "hardSafety": false}
+{"id": "missing-info", "group": "missing", "desc": "坏了，赶紧来修", "acceptableCategories": null, "minimumLevel": null, "hardSafety": false}

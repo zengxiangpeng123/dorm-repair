@@ -63,7 +63,12 @@ public final class PasswordHasher {
         return DEMO_HASH;
     }
 
-    private static final String DEMO_HASH = hash(DEFAULT_PASSWORD);
+    private static final String DEMO_HASH = hash(demoPassword());
+
+    private static String demoPassword() {
+        String configured = System.getenv("APP_DEMO_PASSWORD");
+        return configured == null || configured.isBlank() ? DEFAULT_PASSWORD : configured;
+    }
 
     private static byte[] derive(String raw, byte[] salt, int iterations) {
         try {

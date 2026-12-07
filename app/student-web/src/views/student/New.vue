@@ -16,7 +16,10 @@ const me = userOf()
 const meta = ref(null)
 const photos = ref([])
 const uploading = ref(false)
+const failedPhoto = ref(null)
+const photoError = ref('')
 const fileInput = ref(null)
+const galleryInput = ref(null)
 const desc = ref('')
 const window = ref('')
 const busy = ref(false)
@@ -24,7 +27,15 @@ const err = ref('')
 const done = ref(null)
 
 const windows = computed(() => meta.value?.windows || [])
-const canSubmit = computed(() => photos.value.length > 0 && desc.value.trim().length >= 4 && !busy.value && !uploading.value)
+const floor = computed(() => {
+  const room = String(me.room ?? '').trim()
+  const floorPrefix = room.match(/^(\d+)\d{2}(?:[a-z])?$/i)?.[1] ?? room.match(/^\d/)?.[0]
+  return Number(me.floor ?? floorPrefix)
+})
+const buildingName = computed(() => meta.value?.buildings?.find((building) => building.id === me.building)?.name || me.building)
+const missingLocation = computed(() => !me.building || !Number.isInteger(floor.value) || floor.value < 1)
+
+const canSubmit = computed(() => photos.value.length > 0 && desc.value.trim().length >= 4 && !busy.value && !uploading.value && !missingLocation.value)
 
 onMounted(async () => {
   try {
@@ -35,22 +46,28 @@ onMounted(async () => {
   }
 })
 
-function shoot () {
-  if (photos.value.length >= 3 || uploading.value) return
-  fileInput.value?.click()
+function pickPhoto (input) {
+  if (photos.value.length >= 3 || uploading.value || busy.value) return
+  input?.click()
 }
 
-async function picked (event) {
+function picked (event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file || photos.value.length >= 3) return
+  if (file) uploadPhoto(file)
+}
+
+async function uploadPhoto (file) {
+  if (uploading.value || busy.value || photos.value.length >= 3) return
   uploading.value = true
-  err.value = ''
+  failedPhoto.value = null
+  photoError.value = ''
   try {
     const uploaded = await fileApi.upload(file, 'BEFORE')
     photos.value.push({ id: uploaded.id, url: uploaded.url, name: file.name })
   } catch (e) {
-    err.value = describeError(e)
+    failedPhoto.value = file
+    photoError.value = describeError(e)
   } finally {
     uploading.value = false
   }
@@ -67,7 +84,7 @@ async function submit () {
   try {
     const created = await studentApi.submit({
       building: me.building,
-      floor: Number(me.room[0]),
+      floor: floor.value,
       room: me.room,
       desc: desc.value.trim(),
       window: window.value,
@@ -92,24 +109,17 @@ async function submit () {
 
   <div class="body">
     <div class="card">
-      <div class="card-hd"><h3>① 拍一张</h3><span class="hint">必填，至少 1 张</span></div>
-      <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden @change="picked" />
-      <button class="uploader" :disabled="uploading || photos.length >= 3" @click="shoot">
-        <div style="font-size: 20px">📷</div>
-        <div style="margin-top: 4px">{{ uploading ? '上传中…' : '拍一张，上传坏的地方' }}</div>
-        <div class="tiny" style="margin-top: 2px">JPEG / PNG / WebP，最多 3 张，每张 ≤ 8 MB</div>
-      </button>
-      <div v-if="photos.length" class="thumbs">
-        <div v-for="(p, i) in photos" :key="p.id" class="thumb" data-tone="ok" @click="remove(i)">
-          <ProtectedImage :src="p.url" :alt="p.name" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" />
-        </div>
-      </div>
+      <div class="card-hd"><h3>报修位置</h3><span class="hint">来自你的账号</span></div>
+      <div class="kv"><span class="k">宿舍</span><span class="v">{{ buildingName }} {{ me.room }} 室</span></div>
+      <p v-if="missingLocation" class="err" role="alert">账号未配置有效的楼栋或房间，请联系宿管确认。</p>
     </div>
 
     <div class="card">
-      <div class="card-hd"><h3>② 说一句</h3><span class="hint">{{ desc.trim().length }} 字</span></div>
+      <div class="card-hd"><h3><label for="fault-description">故障描述</label></h3><span class="hint">{{ desc.trim().length }} 字</span></div>
       <textarea
-        v-model="desc" rows="4" maxlength="200" class="ta"
+        id="fault-description"
+        v-model="desc"
+        :disabled="busy" rows="4" maxlength="200" class="ta"
         placeholder="举个例子：洗手台下面一直滴水，水桶快接满了"
       />
       <div class="note" data-tone="info" style="margin-top: 9px">
@@ -118,7 +128,28 @@ async function submit () {
     </div>
 
     <div class="card">
-      <div class="card-hd"><h3>③ 什么时候有人</h3><span class="hint">选填</span></div>
+      <div class="card-hd"><h3>故障照片</h3><span class="hint">{{ photos.length }} / 3 张</span></div>
+      <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden @change="picked" />
+      <input ref="galleryInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="picked" />
+      <div class="photo-actions">
+        <button type="button" :disabled="uploading || busy || photos.length >= 3" @click="pickPhoto(fileInput)">拍照</button>
+        <button type="button" :disabled="uploading || busy || photos.length >= 3" @click="pickPhoto(galleryInput)">从相册选择</button>
+      </div>
+      <p class="tiny muted" role="status">{{ uploading ? '照片上传中…' : '至少 1 张，支持 JPEG、PNG、WebP，每张不超过 8 MB。' }}</p>
+      <div v-if="photoError" role="alert" class="err">
+        {{ failedPhoto?.name }} · {{ photoError }}
+        <button v-if="failedPhoto" type="button" :disabled="uploading || busy" @click="uploadPhoto(failedPhoto)">重试上传</button>
+      </div>
+      <div v-if="photos.length" class="thumbs">
+        <div v-for="(p, i) in photos" :key="p.id" class="thumb" data-tone="ok">
+          <ProtectedImage :src="p.url" :alt="p.name" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" />
+          <button type="button" :aria-label="`移除 ${p.name}`" :disabled="busy" @click="remove(i)">移除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h3>方便上门的时间</h3><span class="hint">选填</span></div>
       <div class="seg">
         <button
           v-for="w in windows" :key="w"
@@ -128,17 +159,13 @@ async function submit () {
           {{ shortWindow(w) }}
         </button>
       </div>
-      <div class="kv" style="margin-top: 11px">
-        <span class="k">位置</span>
-        <span class="v">{{ me.building === 'B7' ? '东区7号楼' : '东区8号楼' }} {{ me.room }} 室 · 按学籍带出，不用填</span>
-      </div>
     </div>
 
-    <p v-if="err" class="err">{{ err }}</p>
+    <p v-if="err" class="err" role="alert">{{ err }}</p>
     <button class="submit" :disabled="!canSubmit" @click="submit">
       {{ busy ? '提交中…' : '提交报修' }}
     </button>
-    <p class="tiny muted center">提交后自动派给本楼当班师傅，你可以在「我的报修」里看到每一步。</p>
+    <p class="tiny muted center">提交后可以在「我的报修」查看派工与维修进度。</p>
   </div>
 
   <BottomNav role="student" />
@@ -156,7 +183,7 @@ async function submit () {
         <LevelPill :level="done.level" />
         <span class="pill plain">{{ done.category }}</span>
       </div>
-      <div class="kv"><span class="k">谁上门</span><span class="v">{{ done.worker ? `${done.worker.name}` : '等派工' }}</span></div>
+      <div class="kv"><span class="k">谁上门</span><span class="v">{{ done.workerName || '等待派工' }}</span></div>
       <div class="kv"><span class="k">时段</span><span class="v">{{ shortWindow(done.window) || '全天' }}</span></div>
       <div class="kv" v-if="done.aiBasis"><span class="k">系统怎么判</span><span class="v">{{ done.aiBasis }}</span></div>
       <button class="submit" style="margin-top: 14px" @click="router.push(`/student/detail/${done.no}`)">看这单进度</button>
@@ -188,6 +215,9 @@ async function submit () {
   display: flex; align-items: flex-end; justify-content: center; z-index: 50;
 }
 .sheet {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 100%; max-width: 430px; background: #fff; border-radius: 18px 18px 0 0;
   padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
 }
@@ -195,4 +225,19 @@ async function submit () {
 .sheet-hd b { font-size: 16px; }
 .sheet-hd button { border: 0; background: transparent; color: var(--ink-3); font-size: 13px; }
 .ok-no { font-size: 20px; font-weight: 700; letter-spacing: .02em; }
+.photo-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.photo-actions button {
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid #cdd9e8;
+  border-radius: 10px;
+  background: #f4f7fb;
+  color: #153653;
+  font-weight: 650;
+}
+.photo-actions button:disabled { opacity: .55; }
 </style>

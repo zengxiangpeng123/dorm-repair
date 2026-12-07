@@ -25,7 +25,9 @@ const sheet = ref(null) // 'finish' | 'parts' | 'noshow'
 const photoCount = ref(0)
 const photoFiles = ref([])
 const uploading = ref(false)
+const failedPhotos = ref([])
 const fileInput = ref(null)
+const galleryInput = ref(null)
 const noteTags = ref([])
 const note = ref('')
 const parts = ref({ name: '', amount: '', eta: '' })
@@ -97,25 +99,32 @@ function openSheet (k) {
   sheet.value = k
 }
 
-function pickFinishPhotos () {
+function pickFinishPhotos (input) {
   if (photoCount.value >= 3 || uploading.value) return
-  fileInput.value?.click()
+  input?.click()
 }
 
 async function finishPhotosPicked (event) {
   const files = Array.from(event.target.files || []).slice(0, 3 - photoCount.value)
   event.target.value = ''
-  if (!files.length) return
+  await uploadFinishPhotos(files)
+}
+
+async function uploadFinishPhotos (files) {
+  if (!files.length || uploading.value) return
   uploading.value = true
   err.value = ''
   try {
-    for (const file of files) {
-      const uploaded = await fileApi.upload(file, 'AFTER')
-      photoFiles.value.push({ id: uploaded.id, url: uploaded.url, name: file.name })
+    for (const file of files.slice(0, 3 - photoCount.value)) {
+      failedPhotos.value = failedPhotos.value.filter((failure) => failure.file !== file)
+      try {
+        const uploaded = await fileApi.upload(file, 'AFTER')
+        photoFiles.value.push({ id: uploaded.id, url: uploaded.url, name: file.name })
+        photoCount.value = photoFiles.value.length
+      } catch (e) {
+        failedPhotos.value.push({ file, message: describeError(e) })
+      }
     }
-    photoCount.value = photoFiles.value.length
-  } catch (e) {
-    err.value = describeError(e)
   } finally {
     uploading.value = false
   }
@@ -160,6 +169,9 @@ onMounted(load)
   <div v-else-if="!o" class="empty">{{ err || '没有要处理的单' }}</div>
 
   <div v-else class="body has-dock">
+    <div v-if="o.riskReviewPending" class="note" data-tone="warn" role="status">
+      <b>安全风险待核实</b> · 管理员正在复核这张工单的风险，按现场安全规范操作。
+    </div>
     <!-- 学生申请撤销：先别动手，等管理员定 -->
     <div v-if="o.cancelRequest" class="note" data-tone="warn" style="margin-bottom: 10px">
       <b>学生申请撤销</b>　{{ o.cancelRequest.at }} 提的，原因：{{ cancelWhy }}。
@@ -185,9 +197,25 @@ onMounted(load)
       <div v-if="o.aiBasis" class="kv"><span class="k">系统判的</span><span class="v tiny muted">{{ o.aiBasis }}</span></div>
     </div>
 
-    <!-- ① 能进场吗（已进楼就收成一行，别让工序从 ② 开始） -->
+    <!-- 照片 -->
+    <div class="card">
+      <div class="card-hd"><h3>照片</h3><span class="hint">学生 {{ (o.photosBefore || []).length }} 张 · 你上传 {{ (o.photosAfter || []).length }} 张</span></div>
+      <div class="thumbs">
+        <div v-for="(p, i) in o.photosBefore" :key="p" class="thumb">
+          <ProtectedImage v-if="!p.startsWith('demo://')" :src="p" :alt="`现场 ${i + 1}`" class="photo-img" />
+          <template v-else><span>📷</span><span>现场 {{ i + 1 }}</span></template>
+        </div>
+        <div v-for="(p, i) in o.photosAfter" :key="p" class="thumb" data-tone="ok">
+          <ProtectedImage v-if="!p.startsWith('demo://')" :src="p" :alt="`完工 ${i + 1}`" class="photo-img" />
+          <template v-else><span>📸</span><span>完工 {{ i + 1 }}</span></template>
+        </div>
+        <div v-if="!o.photosAfter?.length" class="thumb" data-tone="bad"><span>⚠️</span><span>完工照必填</span></div>
+      </div>
+    </div>
+
+    <!-- ① 到门确认（已进楼就收成一行，别让工序从 ② 开始） -->
     <div v-if="canArrive" class="card">
-      <div class="card-hd"><h3>① 能进场吗</h3><span class="hint">必须本人打卡</span></div>
+      <div class="card-hd"><h3>① 到门确认</h3><span class="hint">必须本人打卡</span></div>
       <div class="btns">
         <button class="dbtn primary" :disabled="busy === 'arrive'" @click="fire(workerApi.arrive, { note: '到门打卡' }, 'arrive')">
           {{ busy === 'arrive' ? '打卡中…' : '门开着，进楼修' }}
@@ -207,9 +235,9 @@ onMounted(load)
       </div>
     </div>
 
-    <!-- ② 能当场修好吗 -->
+    <!-- ② 维修处理 -->
     <div v-if="canFinish" class="card">
-      <div class="card-hd"><h3>② 能当场修好吗</h3></div>
+      <div class="card-hd"><h3>② 维修处理</h3></div>
       <div class="btns">
         <button class="dbtn primary" @click="openSheet('finish')">修好了，上传完工照</button>
         <button class="dbtn" @click="openSheet('parts')">缺配件，先登记</button>
@@ -235,25 +263,9 @@ onMounted(load)
       </div>
     </div>
 
-    <!-- 照片 -->
-    <div class="card">
-      <div class="card-hd"><h3>照片</h3><span class="hint">学生 {{ (o.photosBefore || []).length }} 张 · 你上传 {{ (o.photosAfter || []).length }} 张</span></div>
-      <div class="thumbs">
-        <div v-for="(p, i) in o.photosBefore" :key="p" class="thumb">
-          <ProtectedImage v-if="!p.startsWith('demo://')" :src="p" :alt="`现场 ${i + 1}`" class="photo-img" />
-          <template v-else><span>📷</span><span>现场 {{ i + 1 }}</span></template>
-        </div>
-        <div v-for="(p, i) in o.photosAfter" :key="p" class="thumb" data-tone="ok">
-          <ProtectedImage v-if="!p.startsWith('demo://')" :src="p" :alt="`完工 ${i + 1}`" class="photo-img" />
-          <template v-else><span>📸</span><span>完工 {{ i + 1 }}</span></template>
-        </div>
-        <div v-if="!o.photosAfter?.length" class="thumb" data-tone="bad"><span>⚠️</span><span>完工照必填</span></div>
-      </div>
-    </div>
-
     <!-- 经过 -->
     <div class="card">
-      <div class="card-hd"><h3>这单经过</h3><span class="hint">最近 {{ Math.min(6, (o.events || []).length) }} 步</span></div>
+      <div class="card-hd"><h3>处理记录</h3><span class="hint">最近 {{ Math.min(6, (o.events || []).length) }} 步</span></div>
       <div class="tl">
         <div
           v-for="(e, i) in (o.events || []).slice(-6)" :key="e.seq || i" class="ev"
@@ -279,11 +291,12 @@ onMounted(load)
     <div class="sheet">
       <div class="sheet-hd"><b>完工提交</b><button @click="sheet = null">取消</button></div>
       <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple hidden @change="finishPhotosPicked" />
-      <button class="uploader" :disabled="uploading || photoCount >= 3" @click="pickFinishPhotos">
-        <div style="font-size: 20px">📸</div>
-        <div style="margin-top: 4px">{{ uploading ? '上传中…' : `拍完工照（必填，已上传 ${photoCount} 张）` }}</div>
-        <div class="tiny" style="margin-top: 2px">JPEG / PNG / WebP，最多 3 张，每张 ≤ 8 MB</div>
-      </button>
+      <input ref="galleryInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden @change="finishPhotosPicked" />
+      <div class="photo-actions">
+        <button type="button" :disabled="uploading || !!busy || photoCount >= 3" @click="pickFinishPhotos(fileInput)">拍完工照</button>
+        <button type="button" :disabled="uploading || !!busy || photoCount >= 3" @click="pickFinishPhotos(galleryInput)">从相册选择</button>
+      </div>
+      <p class="tiny muted" role="status">{{ uploading ? '照片上传中…' : `完工照必填，已上传 ${photoCount} / 3 张` }}</p>
       <div v-if="photoCount" class="thumbs">
         <div v-for="(p, i) in photoFiles" :key="p.id" class="thumb" data-tone="ok" @click="removeFinishPhoto(i)">
           <ProtectedImage :src="p.url" :alt="p.name" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" />
@@ -298,6 +311,10 @@ onMounted(load)
       </div>
       <div class="lb" style="margin-top: 12px">补充一句（可不写）</div>
       <input v-model="note" class="in" placeholder="举个例子：阀芯老化，换完不漏了" />
+      <div v-for="failure in failedPhotos" :key="failure.file" class="note" role="alert">
+        {{ failure.file.name }} · {{ failure.message }}
+        <button type="button" :disabled="uploading || photoCount >= 3" @click="uploadFinishPhotos([failure.file])">重试上传</button>
+      </div>
       <button class="submit" :disabled="!photoCount || uploading || !!busy" @click="submitFinish">
         {{ busy === 'finish' ? '提交中…' : '提交完工' }}
       </button>
@@ -369,6 +386,9 @@ onMounted(load)
 .err { color: var(--danger); font-size: 12.5px; }
 .mask { position: fixed; inset: 0; background: rgba(11,21,36,.42); display: flex; align-items: flex-end; justify-content: center; z-index: 50; }
 .sheet {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 100%; max-width: 430px; background: #fff; border-radius: 18px 18px 0 0;
   padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
 }
@@ -384,4 +404,19 @@ onMounted(load)
 .submit { width: 100%; margin-top: 12px; height: 46px; border: 0; border-radius: 12px; background: var(--navy); color: #fff; font-size: 15px; font-weight: 650; }
 .submit:disabled { background: #c7d0dd; }
 .photo-img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.photo-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.photo-actions button {
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid #cdd9e8;
+  border-radius: 10px;
+  background: #f4f7fb;
+  color: #153653;
+  font-weight: 650;
+}
+.photo-actions button:disabled { opacity: .55; }
 </style>

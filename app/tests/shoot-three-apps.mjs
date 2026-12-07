@@ -164,7 +164,7 @@ async function main() {
     page = await c.newPage()
     page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('admin: ' + m.text()) })
     await page.goto('http://127.0.0.1:5175/admin/?shot=1', { waitUntil: 'networkidle' })
-    await snap(page, 'admin', 'dashboard', { selector: '.desk-main', mustContain: '返修审查' })
+    await snap(page, 'admin', 'dashboard', { selector: '.desk-main', mustContain: '运行概览' })
     await page.locator('.review-row').first().waitFor({ state: 'visible', timeout: 15000 })
     await snap(page, 'admin', 'review-queue', { selector: '.review-panel', mustContain: review.no })
     await page.getByRole('button', { name: '确认返修' }).first().click()

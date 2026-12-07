@@ -59,3 +59,5 @@ app/tests/acceptance/screenshots/
 # Local document render QA and extracted review text
 .doc-qa/
 .doc-review-text.json
+# 本地 Codex 辅助产物、截图与运行凭据
+Codex工作区/

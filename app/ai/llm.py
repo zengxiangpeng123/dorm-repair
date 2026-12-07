@@ -6,8 +6,8 @@
 
 配置全走环境变量，密钥不进仓库：
     AI_MODE=llm
-    AI_BASE_URL=http://127.0.0.1:3065/v1
-    AI_MODEL=raccoon/sn-deepseek-v4-1-flash-1017
+    AI_BASE_URL=https://api.agnes-ai.cn/v1
+    AI_MODEL=agnes-3.0-flash
     AI_API_KEY=sk-...
     AI_TIMEOUT_S=8
 """
@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -22,9 +23,11 @@ from typing import Any
 
 import httpx
 
+log = logging.getLogger(__name__)
+
 from rules import CATEGORIES, LEVELS
 
-DEFAULT_BASE_URL = "http://127.0.0.1:3065/v1"
+DEFAULT_BASE_URL = "https://api.agnes-ai.cn/v1"
 
 
 def _load_local_env() -> None:
@@ -45,7 +48,7 @@ def _load_local_env() -> None:
 
 
 _load_local_env()
-DEFAULT_MODEL = "raccoon/sn-deepseek-v4-1-flash-1017"
+DEFAULT_MODEL = "agnes-3.0-flash"
 
 SYSTEM_PROMPT = f"""你是宿舍维修系统的故障定级助手。只输出一行 JSON，不要解释，不要代码块。
 
@@ -159,6 +162,55 @@ def _post(cfg: dict[str, Any], messages: list[dict[str, str]]) -> tuple[str, str
     content = (msg.get("content") or "").strip() or (msg.get("reasoning_content") or "").strip()
     return content, body.get("model", cfg["model"])
 
+
+def complete_text(messages: list[dict[str, str]], max_tokens: int = 650) -> dict[str, Any] | None:
+    """用同一套 OpenAI 兼容配置生成一段自然语言回答。
+
+    只给只读助手使用。网络、解析或空响应错误会重试，最终失败时返回 None 由规则助手兜底。
+    """
+    if not enabled():
+        return None
+    cfg = _cfg()
+    t0 = time.time()
+    payload = {
+        "model": cfg["model"],
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": max(100, min(int(max_tokens), 1000)),
+    }
+    attempts = 1 + int(cfg.get("max_retries", 1))
+    last_error = "EMPTY_RESPONSE"
+    for attempt in range(1, attempts + 1):
+        try:
+            with httpx.Client(timeout=cfg["timeout_s"], trust_env=False) as client:
+                response = client.post(
+                    f"{cfg['base_url']}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {cfg['api_key']}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                response.raise_for_status()
+                body = response.json()
+            message = body["choices"][0]["message"]
+            content = (message.get("content") or "").strip() or (message.get("reasoning_content") or "").strip()
+            if content:
+                return {
+                    "content": content,
+                    "model": body.get("model", cfg["model"]),
+                    "latencyMs": int((time.time() - t0) * 1000),
+                    "attempts": attempt,
+                }
+            last_error = "EMPTY_CONTENT"
+        except httpx.HTTPStatusError as exc:
+            last_error = f"HTTP_{exc.response.status_code}"
+        except Exception as exc:
+            last_error = exc.__class__.__name__
+        if attempt < attempts:
+            time.sleep(min(1.0, 0.25 * attempt))
+    log.warning("Agnes 文本回答不可用：%s", last_error)
+    return None
 
 def classify(desc: str) -> dict[str, Any] | None:
     """调模型。成功返回四字段 + 延迟；任何失败返回 None（调用方走规则）。

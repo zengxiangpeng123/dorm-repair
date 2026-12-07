@@ -77,6 +77,10 @@ class ReworkReviewTest {
                 new ReworkRequestCreate(original.getVersion(), "锁芯还是涩，拧着费劲"), student);
         ReworkReview pending = reviews.findPending(original.getNo()).orElseThrow();
         assertEquals("PENDING", pending.status());
+        var studentDetail = new tools.jackson.databind.ObjectMapper().valueToTree(
+                orders.detailForActor(original.getNo(), student));
+        assertTrue(studentDetail.path("verifyPaused").asBoolean());
+        assertEquals("REWORK_REVIEW_PENDING", studentDetail.path("waitingReason").asText());
         assertEquals(original.getVersion() + 1, store.require(original.getNo()).getVersion());
         assertEquals(OrderStatus.VERIFYING, store.require(original.getNo()).getStatus());
         assertTrue(store.require(original.getNo()).getEvents().stream()

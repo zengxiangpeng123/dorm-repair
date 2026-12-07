@@ -28,6 +28,11 @@ public class InMemoryAiReviewTaskRepository implements AiReviewTaskRepository {
     }
 
     @Override
+    public boolean participatesInTransaction() {
+        return false;
+    }
+
+    @Override
     public Optional<AiReviewTask> find(String id) {
         return Optional.ofNullable(tasks.get(id));
     }
@@ -47,6 +52,69 @@ public class InMemoryAiReviewTaskRepository implements AiReviewTaskRepository {
         int from = Math.min(ordered.size(), (safePage - 1) * safeSize);
         int to = Math.min(ordered.size(), from + safeSize);
         return new Page(ordered.subList(from, to), ordered.size(), safePage, safeSize);
+    }
+
+    private final ConcurrentHashMap<String, Lease> leases = new ConcurrentHashMap<>();
+
+    private record Lease(String token, long until) {
+    }
+
+    @Override
+    public synchronized Optional<Claim> claim(String id, long now, long leaseUntil) {
+        var task = tasks.get(id);
+        if (task == null || !isRecoverable(task, now)) {
+            return Optional.empty();
+        }
+        String token = UUID.randomUUID().toString();
+        leases.put(id, new Lease(token, leaseUntil));
+        markRunning(id, task.attempts() + 1);
+        return Optional.of(new Claim(token, tasks.get(id)));
+    }
+
+    @Override
+    public synchronized List<String> recoverable(long now, int limit) {
+        return tasks.values().stream()
+                .filter(task -> isRecoverable(task, now))
+                .sorted(Comparator.comparing(AiReviewTask::requestedAt).thenComparing(AiReviewTask::id))
+                .limit(Math.min(200, Math.max(0, limit)))
+                .map(AiReviewTask::id).toList();
+    }
+
+    private boolean isRecoverable(AiReviewTask task, long now) {
+        var lease = leases.get(task.id());
+        return (task.status() == AiReviewTaskStatus.PENDING || task.status() == AiReviewTaskStatus.RUNNING)
+                && (lease == null || lease.until() <= now);
+    }
+
+    @Override
+    public synchronized boolean retryClaim(String id, String token, long notBefore, String errorCode, String errorMessage) {
+        var task = tasks.get(id);
+        var lease = leases.get(id);
+        if (task == null || task.status() != AiReviewTaskStatus.RUNNING
+                || lease == null || !token.equals(lease.token())) {
+            return false;
+        }
+        update(id, t -> new AiReviewTask(t.id(), t.orderNo(), t.orderVersion(), t.inputHash(), t.model(),
+                t.provider(), AiReviewTaskStatus.PENDING, t.attempts(), t.requestedAt(), null,
+                errorCode, errorMessage, null, null, null, null, null, 0L, false, null));
+        leases.put(id, new Lease(null, notBefore));
+        return true;
+    }
+
+    @Override
+    public synchronized boolean finishClaim(String id, String token, AiReviewTaskStatus status,
+                                            String errorCode, String errorMessage, String category, String level,
+                                            Double confidence, String basis, String source, long latencyMs) {
+        var task = tasks.get(id);
+        var lease = leases.get(id);
+        if (task == null || task.status() != AiReviewTaskStatus.RUNNING
+                || lease == null || !token.equals(lease.token())) {
+            return false;
+        }
+        markResult(id, status, task.attempts(), errorCode, errorMessage, category, level,
+                confidence, basis, source, latencyMs);
+        leases.remove(id);
+        return true;
     }
 
     @Override
@@ -102,8 +170,9 @@ public class InMemoryAiReviewTaskRepository implements AiReviewTaskRepository {
     }
 
     @Override
-    public void clear() {
+    public synchronized void clear() {
         tasks.clear();
+        leases.clear();
     }
 
     private void update(String id, java.util.function.Function<AiReviewTask, AiReviewTask> fn) {

@@ -1,6 +1,6 @@
-# app/ai —— AI 定级服务（Python + FastAPI）
+# app/ai —— AI 定级、复核与管理问答服务（Python + FastAPI）
 
-只做一件事：给一段学生写的描述，回答"是哪类故障、多急、凭什么"。
+负责故障定级、后台模型复核，以及管理台只读问答。
 
 **它不认识工单，不连数据库，不改状态。** 状态怎么流转由 Java 那边的状态机管。AI 判错了顶多定级不准，不会让单走错。
 
@@ -17,8 +17,8 @@ D:\develop\python-envs\dorm-ai\Scripts\python.exe -m uvicorn app:app --host 127.
 
 ```text
 AI_MODE=llm
-AI_BASE_URL=http://127.0.0.1:3065/v1
-AI_MODEL=raccoon/sn-deepseek-v4-1-flash-1017
+AI_BASE_URL=https://api.agnes-ai.cn/v1
+AI_MODEL=agnes-3.0-flash
 AI_API_KEY=sk-...
 AI_TIMEOUT_S=20
 AI_CACHE_TTL_S=3600
@@ -42,6 +42,10 @@ D:\develop\uv\uv.exe pip install --python 'D:\develop\python-envs\dorm-ai\Script
 | GET | `/health` | `{"status":"UP","rules":5,...}`，Java 的 `/api/v1/ai/health` 就是打它 |
 | POST | `/classify` | 入参 `{"desc":"..."}`，出 `category / level / confidence / basis / fallback` |
 | GET | `/rules` | 词表预览，写文档时引用它，别抄源码 |
+| POST | `/assistant` | 管理端只读问答，入参包含问题和实时聚合事实 |
+| GET | `/config` | 读取当前模型运行配置，密钥只返回末四位 |
+| PUT | `/config` | 保存模型配置到本机忽略文件并立即生效 |
+| POST | `/config/test` | 使用草稿参数测试 Agnes 连接 |
 
 `/classify` 返回示例：
 
@@ -51,9 +55,9 @@ D:\develop\uv\uv.exe pip install --python 'D:\develop\python-envs\dorm-ai\Script
  "fallback":false}
 ```
 
-## 为什么是规则不是模型
+## 规则兜底与模型增强
 
-本机没有能跑推理的显卡，答辩现场也不允许联网下权重。规则版本可解释、可测、断网能跑，接口形状跟真模型一致——将来换模型只改 `rules.classify()` 一个函数，Java 那边一行不用动。
+规则层始终保留，负责安全词闸门、快速定级和模型异常降级。Agnes 负责复杂描述复核与管理问答的语言组织，所有模型输出仍受字段校验和只读边界约束。
 
 规则优先级：
 
@@ -66,9 +70,10 @@ D:\develop\uv\uv.exe pip install --python 'D:\develop\python-envs\dorm-ai\Script
 
 ```powershell
 D:\develop\python-envs\dorm-ai\Scripts\python.exe -m pytest -q
+D:\develop\python-envs\dorm-ai\Scripts\python.exe evaluate_cases.py --output ..\..\Codex工作区\ai-evaluation-report.json
 ```
 
-期望 `29 passed`。覆盖规则定级、分类器、LLM JSON 解析、供应商故障码与断线兜底。
+期望 `41 passed`。覆盖规则定级、匿名评测样本、分类器、LLM JSON 解析、供应商故障码与断线兜底。
 
 端到端（含"杀掉 AI 后建单仍成功"）在 `../server/tests/m3-ai.ps1`，20 项。
 
@@ -79,8 +84,12 @@ app/ai/
 ├── app.py             FastAPI 接口
 ├── rules.py           规则本体 + Verdict
 ├── classifier.py      快速分类入口
-├── llm.py             可选模型复核与 JSON 解析
-├── test_*.py          29 条 pytest
+├── llm.py              Agnes 模型调用与 JSON 解析
+├── assistant.py        管理台只读问答规则与模型增强
+├── settings.py         模型运行配置、密钥脱敏和连接测试
+├── evaluation/        匿名规则评测样本
+├── evaluate_cases.py  生成类别、等级、依据和人工复核报告
+├── test_*.py          41 条 pytest
 ├── requirements.txt   钉版本
 └── start-ai.bat       双击起服务
 ```

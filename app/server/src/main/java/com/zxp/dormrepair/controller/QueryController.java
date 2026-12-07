@@ -2,6 +2,7 @@ package com.zxp.dormrepair.controller;
 
 import com.zxp.dormrepair.common.ActorResolver;
 import com.zxp.dormrepair.common.ApiResponses;
+import com.zxp.dormrepair.dto.OrderSummaryView;
 import com.zxp.dormrepair.dto.OrderView;
 import com.zxp.dormrepair.service.ConfigService;
 import com.zxp.dormrepair.service.QueryService;
@@ -40,13 +41,17 @@ public class QueryController {
     public Map<String, Object> myOrders(@RequestParam(required = false) String status,
                                         @RequestParam(defaultValue = "1") int page,
                                         @RequestParam(defaultValue = "200") int pageSize,
+                                        @RequestParam(required = false) String view,
                                         HttpServletRequest http) {
         var actor = ActorResolver.require(ActorResolver.resolve(http),
                 ActorType.STUDENT, ActorType.WORKER, ActorType.ADMIN);
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(pageSize, 200));
-        var result = query.myOrders(actor, status, safePage, safeSize);
-        List<OrderView> items = result.items().stream().map(OrderView::of).toList();
+        boolean summary = "summary".equals(view);
+        var result = summary ? query.summarizeOrders(actor, status, safePage, safeSize)
+                : query.myOrders(actor, status, safePage, safeSize);
+        var items = summary ? result.items().stream().map(order -> OrderSummaryView.of(order, actor)).toList()
+                : result.items().stream().map(OrderView::of).toList();
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("items", items);
         out.put("total", result.total());
@@ -69,8 +74,8 @@ public class QueryController {
     public Map<String, Object> board(@PathVariable String id,
                                      @RequestParam(required = false) List<Integer> floors,
                                      HttpServletRequest http) {
-        ActorResolver.require(ActorResolver.resolve(http), ActorType.WORKER, ActorType.ADMIN);
-        return ApiResponses.ok(query.buildingBoard(id, floors == null ? List.of() : floors));
+        var actor = ActorResolver.require(ActorResolver.resolve(http), ActorType.WORKER, ActorType.ADMIN);
+        return ApiResponses.ok(query.buildingBoard(id, floors == null ? List.of() : floors, actor));
     }
 
     /** 待管理员处理的返修申请。 */

@@ -44,8 +44,7 @@ public class UserSeeder implements ApplicationRunner {
                 users.insert(u);
                 inserted++;
             }
-            log.info("人员表是空的，已建 {} 个演示账号，初始口令 {}",
-                    inserted, PasswordHasher.DEFAULT_PASSWORD);
+            log.info("人员表是空的，已建 {} 个演示账号", inserted);
             return inserted;
         }
         int patched = 0;
@@ -55,7 +54,7 @@ public class UserSeeder implements ApplicationRunner {
                 users.insert(u);
                 inserted++;
             } else if (cur.password() == null || cur.password().isBlank()) {
-                users.setPassword(cur.id(), PasswordHasher.demoHash());
+                users.setPassword(cur.id(), u.password());
                 patched++;
             }
         }

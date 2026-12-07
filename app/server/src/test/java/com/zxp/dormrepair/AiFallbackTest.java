@@ -89,7 +89,7 @@ class AiFallbackTest {
                 new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/health", exchange -> {
             byte[] body = """
-                    {"status":"UP","classifier":{"mode":"rules","llmEnabled":false,"model":"raccoon/sn-deepseek-v4-1-flash-1017"}}
+                    {"status":"UP","classifier":{"mode":"rules","llmEnabled":false,"model":"agnes-3.0-flash"}}
                     """.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
@@ -99,7 +99,7 @@ class AiFallbackTest {
         server.start();
         try {
             AiClient client = new AiClient("http://127.0.0.1:" + server.getAddress().getPort(),
-                    "raccoon/sn-deepseek-v4-1-flash-1017", "provider", 1000, 1000);
+                    "agnes-3.0-flash", "provider", 1000, 1000);
             java.util.Map<String, Object> health = client.health();
             assertEquals(Boolean.TRUE, health.get("up"));
             assertEquals(Boolean.FALSE, health.get("llmEnabled"));
@@ -127,7 +127,7 @@ class AiFallbackTest {
         server.start();
         try {
             AiClient client = new AiClient("http://127.0.0.1:" + server.getAddress().getPort(),
-                    "raccoon/sn-deepseek-v4-1-flash-1017", "provider", 1000, 1000);
+                    "agnes-3.0-flash", "provider", 1000, 1000);
             java.util.Map<String, Object> health = client.health();
             assertEquals(Boolean.TRUE, health.get("up"));
             assertEquals(Boolean.TRUE, health.get("llmEnabled"));
@@ -145,6 +145,10 @@ class AiFallbackTest {
         AiClient.Verdict water = c.fallback("洗手台下面漏水，柜子里全是水", "单测");
         assertEquals("紧急", water.level());
         assertTrue(water.fallback());
+        AiClient.Verdict exposedWire = c.fallback("电线破皮了，手碰到发麻", "单测");
+        assertEquals("紧急", exposedWire.level());
+        AiClient.Verdict sewageOverflow = c.fallback("污水快溢出来了", "单测");
+        assertEquals("紧急", sewageOverflow.level());
         AiClient.Verdict plain = c.fallback("桌子有点晃", "单测");
         assertEquals("较急", plain.level());
         assertEquals(0.0, plain.confidence(), 0.001);
