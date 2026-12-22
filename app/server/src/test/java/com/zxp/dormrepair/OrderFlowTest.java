@@ -69,7 +69,7 @@ class OrderFlowTest {
         assertTrue(no.startsWith("BX"), "单号要以 BX 开头，实际 " + no);
 
         Resp assigned = call("POST", "/orders/" + no + "/assign",
-                "{\"version\":1,\"workerId\":\"W0428\"}", "system", "system");
+                "{\"version\":1,\"workerId\":\"W0428\",\"workerName\":\"错误姓名\"}", "system", "system");
         assertEquals(200, assigned.status);
         assertEquals("ASSIGNED", assigned.data().get("status").asText());
         assertEquals("李建国", assigned.data().get("workerName").asText());

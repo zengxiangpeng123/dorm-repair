@@ -58,6 +58,8 @@ def test_llm_context_excludes_specific_room_and_ticket_details():
     assert "BX20261205001" not in str(context)
     assert context["active"] == 4
     assert context["users"]["workers"] == 2
+    assert context["users"]["disabledAccounts"] == 0
+    assert "inactive" not in context["users"]
 def test_model_enhanced_answer_is_plain_text(monkeypatch):
     monkeypatch.setenv("AI_MODE", "llm")
     monkeypatch.setattr(llm, "enabled", lambda: True)
@@ -66,8 +68,59 @@ def test_model_enhanced_answer_is_plain_text(monkeypatch):
         "model": "agnes-3.0-flash",
         "latencyMs": 12,
     })
-    result = assistant.answer("当前总体情况如何？", FACTS)
+    result = assistant.answer("请分析当前总体情况并给出建议。", FACTS)
     assert result["source"] == "llm"
     assert "**" not in result["answer"]
     assert "* 在办" not in result["answer"]
     assert "· 在办 4 张" in result["answer"]
+
+
+def test_quick_overview_uses_exact_counts_with_model_enabled(monkeypatch):
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+    monkeypatch.setattr(llm, "complete_text", lambda messages: {"content": "无待归档"})
+    result = assistant.answer("当前总体情况如何？", FACTS)
+    assert result["source"] == "local-rule"
+    assert "4 张在办工单、2 张待归档、1 条例外" in result["answer"]
+    quiet = dict(FACTS, exceptions=[], exceptionTotal=0, reworkPending=0)
+    answer = assistant.answer("当前总体情况如何？", quiet)["answer"]
+    assert "建议先处理待归档工单" in answer
+    assert "返修审查" not in answer
+
+
+def test_general_questions_do_not_send_dashboard_data(monkeypatch):
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+    requests = []
+
+    def complete(messages):
+        requests.append(messages)
+        return {"content": "2。", "model": "agnes-3.0-flash"}
+
+    monkeypatch.setattr(llm, "complete_text", complete)
+    question = "1+1等于多少？"
+    result = assistant.answer(question, FACTS)
+    assert result["source"] == "llm"
+    assert result["answer"] == "2。"
+    assert requests[0][1] == {"role": "user", "content": question}
+    assert assistant.intent_of("请翻译：维修师傅正在处理异常。") == "general"
+    assert assistant.intent_of("当前时间是多少？") == "general"
+    assert assistant.intent_of("Python 的异常处理是什么？") == "general"
+    assert assistant.intent_of("现在有多少张在办工单？") == "overview"
+
+
+def test_general_question_without_model_does_not_show_work_orders(monkeypatch):
+    monkeypatch.setattr(llm, "enabled", lambda: False)
+    result = assistant.answer("1+1等于多少？", FACTS)
+    assert "模型增强" in result["answer"]
+    assert "在办" not in result["answer"]
+
+
+def test_ticket_details_stay_local_even_in_translation_requests(monkeypatch):
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+
+    def unexpected_model_call(messages):
+        raise AssertionError("工单详情应保留在本地")
+
+    monkeypatch.setattr(llm, "complete_text", unexpected_model_call)
+    result = assistant.answer("请翻译 BX20261205001 的故障描述", FACTS)
+    assert result["intent"] == "order"
+    assert result["source"] == "local-rule"

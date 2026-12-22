@@ -12,19 +12,36 @@ const password = ref('')
 const busy = ref(false)
 const err = ref('')
 const showPassword = ref(false)
-const existing = computed(() => userOf())
+const existing = ref(userOf())
+const accountField = ref(null)
+const passwordField = ref(null)
+const invalid = ref('')
+
+function resetError () {
+  invalid.value = ''
+  err.value = ''
+}
 const roleLabel = computed(() => ({ STUDENT: '学生', WORKER: '师傅', ADMIN: '管理员' })[existing.value?.role] || existing.value?.role || '')
 
 async function login() {
   if (busy.value) return
-  err.value = ''
+  resetError()
+  if (!account.value.trim() || !password.value) {
+    invalid.value = !account.value.trim() ? 'account' : 'password'
+    err.value = invalid.value === 'account' ? '请输入学号' : '请输入登录口令'
+    const field = invalid.value === 'account' ? accountField : passwordField
+    field.value.focus()
+    return
+  }
   busy.value = true
   try {
     const r = await authApi.login(account.value.trim(), password.value)
     saveSession({ token: r.token, user: r.user, expiresAt: r.expiresAt })
     await router.replace(typeof route.query.redirect === 'string' ? route.query.redirect : '/student')
   } catch (e) {
-    err.value = describeError(e)
+    if (e.status === 401) invalid.value = 'credentials'
+    err.value = e.status ? describeError(e) : e.message || '连接失败，请稍后重试'
+    existing.value = userOf()
   } finally {
     busy.value = false
   }
@@ -33,81 +50,56 @@ async function login() {
 async function logout() {
   try { await authApi.logout() } catch {}
   clearSession()
+  existing.value = null
   await router.replace('/student/login')
 }
 </script>
 
+
 <template>
-  <main class="login-page student-login">
-
+  <main class="login-page">
     <section class="login-shell" aria-labelledby="login-title">
+      <div class="scene">
+        <div class="brand"><b aria-hidden="true">智</b>智居报修</div>
+      </div>
       <section class="form-panel">
-        <div class="mobile-brand">
-          <span class="brand-mark" aria-hidden="true">修</span>
-          <span class="brand-copy"><b>宿舍维修系统</b><small>学生服务端</small></span>
+        <h1 id="login-title">学生登录</h1>
+        <p class="intro">提交宿舍报修，随时查看维修进度。</p>
+        <div v-if="existing" class="session" role="status">
+          <span>当前登录 · {{ existing.name }}（{{ roleLabel }}）</span>
+          <button type="button" :disabled="busy" @click="logout">退出</button>
         </div>
-
-        <div class="form-content">
-          <h1 id="login-title">学生登录</h1>
-          <p class="form-intro">登录后提交报修、查看进度，并与管理记录保持一致。</p>
-
-          <div v-if="existing" class="session-card" role="status">
-            <span class="session-avatar" aria-hidden="true">{{ existing.name?.slice(0, 1) || '访' }}</span>
-            <span class="session-copy">
-              <small>当前已有登录会话</small>
-              <b>{{ existing.name }} · {{ roleLabel }}</b>
-            </span>
-            <button type="button" @click="logout">退出</button>
+        <form class="login-form" novalidate @submit.prevent="login">
+          <div class="field">
+            <label for="student-account">学号<span class="sr-only"> 账号</span></label>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z"/></svg>
+            <input id="student-account" ref="accountField" v-model="account" name="username"
+              required autocomplete="username" autocapitalize="none" placeholder="请输入学号"
+              :aria-invalid="invalid === 'account' || invalid === 'credentials'"
+              :aria-describedby="invalid === 'account' || invalid === 'credentials' ? 'login-error' : undefined"
+              @input="resetError" />
           </div>
-
-          <form class="login-form" @submit.prevent="login">
-            <label for="student-account">账号</label>
-            <div class="field">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z"/></svg>
-              <input
-                id="student-account"
-                v-model="account"
-                name="username"
-                autocomplete="username"
-                placeholder="请输入学号"
-                @input="err = ''"
-              />
-            </div>
-
-            <div class="password-label">
-              <label for="student-password">口令</label>
-              <button type="button" class="reveal" :aria-pressed="showPassword" @click="showPassword = !showPassword">
-                {{ showPassword ? '隐藏' : '显示' }}
-              </button>
-            </div>
-            <div class="field">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5z"/></svg>
-              <input
-                id="student-password"
-                v-model="password"
-                :type="showPassword ? 'text' : 'password'"
-                name="password"
-                autocomplete="current-password"
-                placeholder="请输入登录口令"
-                @input="err = ''"
-              />
-            </div>
-
-            <p v-if="err" class="error-message" role="alert">{{ err }}</p>
-
-            <button class="submit-button" type="submit" :disabled="busy || !account.trim() || !password">
-              <span>{{ busy ? '正在验证…' : '进入学生端' }}</span>
-              <svg v-if="!busy" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-              <i v-else class="spinner" aria-hidden="true"></i>
+          <p v-if="invalid === 'account'" id="login-error" role="alert">{{ err }}</p>
+          <div class="field">
+            <label for="student-password">口令</label>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5z"/></svg>
+            <input id="student-password" ref="passwordField" v-model="password" name="password"
+              required :type="showPassword ? 'text' : 'password'" autocomplete="current-password"
+              placeholder="请输入登录口令" :aria-invalid="invalid === 'password' || invalid === 'credentials'"
+              :aria-describedby="err && invalid !== 'account' ? 'login-error' : undefined" @input="resetError" />
+            <button class="reveal" type="button" :aria-pressed="showPassword"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>
+                <path v-if="showPassword" d="M3 3l18 18"/>
+              </svg>
             </button>
-          </form>
-
-          <p class="form-help">账号由学校统一分配。若无法登录，请先核对学号与当前口令。</p>
-          <div class="security-note">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5c0 5.4 3.4 8.8 8 10 4.6-1.2 8-4.6 8-10V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
-            <span>校园身份验证 · 操作与处理过程均进入审计记录</span>
           </div>
-        </div>
+          <p v-if="err && invalid !== 'account'" id="login-error" role="alert">{{ err }}</p>
+          <button class="submit-button" type="submit" :disabled="busy">{{ busy ? '正在验证…' : '登录' }}</button>
+        </form>
+        <router-link class="guide-link" to="/student/welcome">第一次使用？查看报修指南</router-link>
+        <p class="help">账号由学校统一分配，请使用本人的学号登录。</p>
       </section>
     </section>
   </main>
@@ -115,77 +107,50 @@ async function logout() {
 
 <style scoped>
 .login-page {
-  --accent: #0f766e;
-  --accent-strong: #0b5f59;
-  --accent-soft: #dff7f3;
-  min-height: 100dvh;
+  --paper: #f8f7f2;
   display: grid;
-  align-items: center;
-  padding: max(24px, env(safe-area-inset-top)) 0 max(24px, env(safe-area-inset-bottom));
-  background: #fff;
-  color: #182230;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--body-size);
 }
-.login-shell {
-  width: min(440px, 100%);
-  margin-inline: auto;
+.login-shell { width: min(100%, 430px); min-width: 0; margin: 0 auto; }
+.scene {
+  background: linear-gradient(180deg, rgba(8, 28, 43, .65), transparent 42%, transparent 60%, var(--paper)),
+    var(--navy) url('../assets/repair_hero_wide.jpg') center 38% / cover;
+  height: clamp(160px, 42dvh, 372px);
+  padding: max(24px, env(safe-area-inset-top)) 22px;
+  color: white;
 }
-
-.brand-mark {
-  width: 42px; height: 42px; flex: 0 0 auto; display: grid; place-items: center;
-  border-radius: 13px; color: #062b2d; background: linear-gradient(145deg, #7de7dc, #2dd4bf);
-  font-size: 19px; font-weight: 900; box-shadow: 0 10px 26px rgba(45, 212, 191, .2), inset 0 1px 0 rgba(255,255,255,.7);
+.brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; color: #fff; text-shadow: 0 1px 6px rgba(6,20,32,.55); }
+.brand b { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--accent); }
+.form-panel { padding: 18px 24px max(32px, env(safe-area-inset-bottom)); }
+h1 { margin: 0; color: var(--navy); font-size: clamp(1.625rem, 7vw, 2rem); line-height: 1.35; }
+p { margin: 8px 0 0; line-height: 1.65; color: var(--ink-2); }
+.session { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 14px; overflow-wrap: anywhere; }
+button { background: none; color: var(--accent); font: inherit; cursor: pointer; border: none; min-width: 44px; min-height: var(--touch); }
+.field {
+  display: flex; align-items: center; position: relative; gap: 12px;
+  margin-top: 24px; border: 1px solid var(--control-line); border-radius: 12px; padding: 0 6px 0 14px;
 }
-.brand-copy { display: flex; flex-direction: column; gap: 2px; }
-.brand-copy b { font-size: 15px; letter-spacing: .03em; }
-.brand-copy small { color: #a9d8d5; font-size: 11px; letter-spacing: .16em; }
+.field label { position: absolute; left: 10px; top: -.8em; padding: 0 6px; background: var(--paper); color: var(--ink-2); font-size: var(--body-size); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.field:has([aria-invalid=true]) { border-color: var(--danger); }
+.field input { min-width: 0; flex: 1; min-height: 52px; border: 0; outline: none; color: inherit; font: inherit; font-size: 1rem; background: none; }
+input::placeholder { color: var(--ink-3); }
+svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linejoin: round; stroke-linecap: round; color: var(--ink-2); }
+.reveal { display: grid; place-content: center; }
+.submit-button { width: 100%; margin-top: 26px; min-height: 52px; background: var(--accent); color: white; font-size: 1rem; font-weight: 700; border-radius: 12px; }
+.submit-button:hover { filter: brightness(.94); }
+.submit-button:disabled { cursor: wait; opacity: .75; }
+.help { margin-top: 10px; text-align: center; font-size: .75rem; }
+.guide-link { display: block; margin-top: 16px; text-align: center; color: var(--accent); font-size: .875rem; font-weight: 600; text-decoration: none; min-height: var(--touch); line-height: var(--touch); }
+[role=alert] { color: var(--danger); overflow-wrap: anywhere; }
+@media (max-height: 620px) { .scene { height: 120px; padding-top: 16px; } }
 
-.form-panel { padding: 12px 22px; }
-.mobile-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
-.mobile-brand .brand-copy small { color: #526172; }
-.form-content h1 { margin: 0 0 8px; color: #101828; font-size: 30px; line-height: 1.2; }
-.form-intro { margin: 0; color: #667085; font-size: 13px; line-height: 1.75; }
-
-.session-card { display: flex; align-items: center; gap: 11px; margin-top: 22px; padding: 12px; border: 1px solid #dce9e7; border-radius: 13px; background: #f7fbfa; }
-.session-avatar { width: 34px; height: 34px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); font-size: 13px; font-weight: 800; }
-.session-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.session-copy small { color: #667085; font-size: 9px; }
-.session-copy b { overflow: hidden; color: #344054; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.session-card button { min-width: 44px; min-height: 44px; border: 0; padding: 7px 9px; color: var(--accent); background: transparent; font-size: 11px; font-weight: 700; cursor: pointer; }
-
-.login-form { margin-top: 26px; }
-.login-form > label, .password-label label { display: block; margin: 0 0 8px; color: #344054; font-size: 12px; font-weight: 700; }
-.login-form > .field + label, .password-label { margin-top: 18px; }
-.password-label { display: flex; align-items: center; justify-content: space-between; }
-.reveal { min-width: 44px; min-height: 44px; border: 0; padding: 3px; color: #667085; background: transparent; font-size: 10px; cursor: pointer; }
-.reveal:hover { color: var(--accent); }
-
-.field { min-height: 50px; display: flex; align-items: center; gap: 11px; padding: 0 14px; border: 1px solid #dfe5e9; border-radius: 12px; background: #fff; transition: border-color .18s, box-shadow .18s, background .18s; }
-.field svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: #7b8794; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(15,118,110,.1); background: #feffff; }
-.field:focus-within svg { stroke: var(--accent); }
-.field input { width: 100%; min-width: 0; height: 48px; border: 0; outline: 0; color: #101828; background: transparent; font: inherit; font-size: 16px; }
-.field input::placeholder { color: #98a2b3; }
-.field input:-webkit-autofill { -webkit-text-fill-color: #101828; box-shadow: 0 0 0 40px #fff inset; }
-
-.error-message { margin: 12px 0 0; padding: 10px 12px; border-left: 3px solid #d92d20; border-radius: 7px; color: #912018; background: #fff5f4; font-size: 11px; line-height: 1.6; }
-.submit-button { width: 100%; min-height: 50px; margin-top: 20px; border: 0; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 9px; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-strong)); box-shadow: 0 10px 22px rgba(15,118,110,.18); font-size: 13px; font-weight: 800; letter-spacing: .02em; cursor: pointer; transition: transform .18s, box-shadow .18s, opacity .18s; }
-.submit-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 13px 28px rgba(15,118,110,.24); }
-.submit-button:active:not(:disabled) { transform: translateY(0); }
-.submit-button:disabled { opacity: .48; cursor: not-allowed; box-shadow: none; }
-.submit-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.spinner { width: 15px; height: 15px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .75s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-
-.form-help { margin: 12px 0 0; color: #98a2b3; font-size: 10px; line-height: 1.6; }
-.security-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 30px; padding-top: 18px; border-top: 1px solid #edf0f2; color: #7b8794; font-size: 9.5px; line-height: 1.6; }
-.security-note svg { width: 15px; height: 15px; flex: 0 0 auto; margin-top: 1px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-@media (min-width: 560px) {
-  .login-page { background: var(--accent-soft); }
-  .login-shell { border-radius: 24px; background: #fff; box-shadow: 0 16px 48px #1822301a; }
-  .form-panel { padding: 36px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+@media (min-width: 600px) {
+  .login-page { background: #edf1f4; padding-block: 20px; }
+  .login-shell { margin: auto; background: var(--paper); border-radius: 22px; overflow: hidden; box-shadow: var(--sh-md); }
 }
 </style>

@@ -26,7 +26,23 @@ const sheet = ref(null) // 'accept' | 'reject' | 'cancel' | 'cancelRequest'
 const form = ref({ signerName: '', reason: '' })
 let timer = null
 
-const tm = computed(() => timersOf(o.value, meta.value))
+const tm = computed(() => timersOf(o.value, meta.value, nowTick.value))
+const vModal = { mounted: el => el.showModal() }
+const progressText = computed(() => {
+  const item = o.value
+  if (item.reworkReview?.status === 'PENDING') return '返修申请等待管理员审查'
+  return ({
+    PENDING: '报修已提交，等待派工',
+    ASSIGNED: (item.workerName || '维修师傅') + ' 已接到派工',
+    REPAIRING: '师傅已到门，正在维修',
+    PARTS: '等待配件到货',
+    VERIFYING: '维修已完成，请核对完工记录',
+    DONE: '验收完成，等待归档',
+    CLOSED: '已归档，可查看历史记录',
+    REWORKING: '返修处理中',
+    CANCELLED: '报修已撤销'
+  })[item.status] || item.statusLabel
+})
 const stepList = computed(() => (o.value ? steps(o.value) : []))
 const canCancel = computed(() => o.value && (o.value.status === 'PENDING' || (o.value.status === 'ASSIGNED' && !o.value.arriveAt)))
 const afterPhotos = computed(() => (o.value?.photosAfter || []).length)
@@ -62,7 +78,11 @@ async function fire (path, body, tag) {
   } catch (e) {
     err.value = describeError(e)
     // 409 说明别人动过这张单，顺手刷一下，别让学生看着旧状态反复点
-    if (e.status === 409) load()
+    if (e.status === 409) {
+      sheet.value = null
+      await load()
+      err.value ||= '工单状态已更新，请核对后再操作。'
+    }
   } finally {
     busy.value = ''
   }
@@ -101,34 +121,33 @@ onUnmounted(() => clearInterval(timer))
 
 <template>
   <header class="top">
-    <button class="back" @click="router.push('/student/list')">‹ 我的报修</button>
-    <span class="tiny muted num">{{ no }}</span>
+    <button class="back" aria-label="我的报修" @click="router.push('/student/list')">←</button>
+    <div><h1>工单详情</h1><small class="muted">{{ no }}</small></div>
   </header>
-
-  <div v-if="loading" class="empty">加载中…</div>
-  <div v-else-if="!o" class="empty">{{ err || '找不到这张单' }}</div>
-
+  <div v-if="loading" class="empty" role="status">加载中…</div>
+  <div v-else-if="!o" class="empty" role="alert">{{ err || '找不到这张单' }} <button class="dbtn" @click="load">重试</button></div>
   <div v-else class="body has-dock">
-    <div class="card">
-      <div class="between">
-        <div>
-          <div class="loc">{{ o.building }} {{ o.floor }}F-{{ o.room }}</div>
-          <div class="tiny muted">{{ o.category }} · {{ shortWindow(o.window) || '全天' }}</div>
-        </div>
-        <div class="row"><LevelPill :level="o.level" /><StatusPill :status="o.status" /></div>
-      </div>
-      <p class="desc">{{ o.desc }}</p>
-      <div v-if="o.reworkReview" class="note" :data-tone="o.reworkReview.status === 'REJECTED' ? 'bad' : o.reworkReview.status === 'APPROVED' ? 'ok' : 'warn'">
-        返修审查：{{ o.reworkReview.status === 'PENDING' ? '等待管理员审查' : o.reworkReview.status === 'APPROVED' ? '已批准，请到报修列表查看返修单' : '申请已驳回' }}
+    <section class="card">
+      <div class="subject"><h2>{{ o.desc }}</h2><StatusPill :status="o.status" /></div>
+      <p class="muted">{{ o.building }} · {{ o.floor }}F · {{ o.room }} 室　{{ o.category }}</p>
+      <div class="row"><LevelPill :level="o.level" />{{ shortWindow(o.window) || '全天' }}</div>
+      <p class="progress">{{ progressText }}</p>
+      <div v-if="o.reworkReview && o.reworkReview.status !== 'PENDING'" class="note" :data-tone="o.reworkReview.status === 'REJECTED' ? 'bad' : 'ok'">
+        {{ o.reworkReview.status === 'APPROVED' ? '返修已批准，请到报修列表查看返修单' : '返修申请已驳回' }}
         <span v-if="o.reworkReview.decisionReason"> · {{ o.reworkReview.decisionReason }}</span>
       </div>
-
       <div class="steps">
-        <div v-for="(s, i) in stepList" :key="i" class="st" :data-s="s.state">
-          <i></i><span>{{ s.label }}</span>
-        </div>
+        <div v-for="(s, i) in stepList" :key="i" :data-s="s.state">{{ s.label }}</div>
       </div>
-    </div>
+    </section>
+    <section v-if="afterPhotos || mismatch" class="card">
+      <div class="card-hd"><h3>{{ o.workerName || '维修师傅' }} · 完工记录</h3><span class="hint">{{ afterPhotos }} 张</span></div>
+      <div v-if="mismatch" class="note" data-tone="bad">当前工单缺少完工照片，请联系后勤核对。</div>
+      <div v-else class="photos">
+        <ProtectedImage v-for="(url,i) in o.photosAfter" :key="url" zoom :src="url" :alt="'完工照片 ' + (i + 1)" />
+      </div>
+      <p v-if="o.finishAt" class="muted">{{ o.finishAt }} 完工</p>
+    </section>
 
     <!-- 返修关系：新单指向原单，原单上记次数 -->
     <div v-if="o.reworkOf" class="card rework-strip">
@@ -177,7 +196,24 @@ onUnmounted(() => clearInterval(timer))
     </div>
 
     <div class="card">
-      <div class="card-hd"><h3>谁在处理</h3></div>
+      <div class="card-hd"><h3>处理记录</h3><span class="hint">共 {{ events.length }} 步</span></div>
+      <div class="tl">
+        <div
+          v-for="(e, i) in events" :key="e.seq || i" class="ev"
+          :data-s="i === events.length - 1 ? 'now' : 'done'"
+        >
+          <div class="t num">{{ fmtAt(e.at) }}</div>
+          <div class="d">
+            {{ EVENT[e.event] || e.event }}
+            <span v-if="e.manual === 0" class="pill plain tiny" data-st="ASSIGNED">系统自动</span>
+          </div>
+          <div class="tiny muted">{{ e.actorName }}{{ e.note ? ' · ' + e.note : '' }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h3>维修人员与时间</h3></div>
       <div class="kv"><span class="k">师傅</span><span class="v">{{ o.workerName || '还没派到' }}</span></div>
       <div class="kv"><span class="k">派工</span><span class="v num">{{ o.assignedAt || '—' }}</span></div>
       <div class="kv"><span class="k">到门</span><span class="v num">{{ o.arriveAt || '—' }}</span></div>
@@ -185,28 +221,13 @@ onUnmounted(() => clearInterval(timer))
       <div v-if="o.signAt" class="kv"><span class="k">签字</span><span class="v num">{{ o.signAt }}</span></div>
     </div>
 
-    <div class="card">
-      <div class="card-hd"><h3>照片</h3><span class="hint">现场 {{ (o.photosBefore || []).length }} 张 · 完工 {{ afterPhotos }} 张</span></div>
-      <div class="thumbs">
-        <div v-for="(p, i) in o.photosBefore" :key="p" class="thumb" data-tone="ok">
-          <ProtectedImage v-if="!p.startsWith('demo://')" :src="p" :alt="`现场 ${i + 1}`" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" />
-          <template v-else><span>📷</span><span>现场 {{ i + 1 }}</span></template>
-        </div>
-        <div v-for="(p, i) in o.photosAfter" :key="p" class="thumb" data-tone="ok">
-          <ProtectedImage v-if="!p.startsWith('demo://')" :src="p" :alt="`完工 ${i + 1}`" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" />
-          <template v-else><span>📸</span><span>完工 {{ i + 1 }}</span></template>
-        </div>
-        <div v-if="mismatch" class="thumb" data-tone="bad">
-          <span>⚠️</span><span>缺完工照</span>
-        </div>
-        <div v-else-if="!afterPhotos" class="thumb">
-          <span>📷</span><span>等师傅上传</span>
-        </div>
+    <section class="card">
+      <div class="card-hd"><h3>现场照片</h3><span class="hint">{{ o.photosBefore?.length || 0 }} 张</span></div>
+      <div v-if="o.photosBefore?.length" class="photos">
+        <ProtectedImage v-for="(url,i) in o.photosBefore" :key="url" zoom :src="url" :alt="'现场照片 ' + (i + 1)" />
       </div>
-      <div v-if="mismatch" class="note" data-tone="bad" style="margin-top: 9px">
-        这单已经到「{{ o.statusLabel }}」，但一张完工照都没有。它会出现在管理端「数据对不上」清单里。
-      </div>
-    </div>
+      <small v-else class="muted">暂无现场照片</small>
+    </section>
 
     <div v-if="o.partsName" class="card">
       <div class="card-hd"><h3>缺的配件</h3><span class="hint">{{ o.partsEta || '' }}</span></div>
@@ -224,35 +245,20 @@ onUnmounted(() => clearInterval(timer))
     </div>
 
     <div class="card">
-      <div class="card-hd"><h3>系统怎么判的</h3><span class="hint">只读</span></div>
+      <div class="card-hd"><h3>故障定级</h3><span class="hint">只读</span></div>
       <div class="kv"><span class="k">故障类型</span><span class="v">{{ o.category }}</span></div>
       <div class="kv"><span class="k">紧急程度</span><span class="v">{{ o.level }}（{{ o.levelSource === 'FALLBACK' ? 'AI 不可用，走的兜底规则' : o.levelSource === 'MANUAL' ? '人工指定' : 'AI 判定' }}）</span></div>
       <div class="kv"><span class="k">判定依据</span><span class="v">{{ o.aiBasis }}</span></div>
-      <div class="note" style="margin-top: 9px">判定依据不许事后改，改了就没法复盘 AI 准不准。</div>
+      <div class="note" style="margin-top: 9px">定级依据随工单保存，便于后续核对。</div>
     </div>
 
-    <div class="card">
-      <div class="card-hd"><h3>处理记录</h3><span class="hint">共 {{ events.length }} 步</span></div>
-      <div class="tl">
-        <div
-          v-for="(e, i) in events" :key="e.seq || i" class="ev"
-          :data-s="i === events.length - 1 ? 'now' : 'done'"
-        >
-          <div class="t num">{{ fmtAt(e.at) }}</div>
-          <div class="d">
-            {{ EVENT[e.event] || e.event }}
-            <span v-if="e.manual === 0" class="pill plain tiny" data-st="ASSIGNED">系统自动</span>
-          </div>
-          <div class="tiny muted">{{ e.actorName }}{{ e.note ? ' · ' + e.note : '' }}</div>
-        </div>
-      </div>
-    </div>
+
 
     <p v-if="ok" class="ok">{{ ok }}</p>
     <p v-if="err" class="err">{{ err }}</p>
 
     <div v-if="o.cancelRequestAt || o.status === 'REPAIRING'" class="note" data-tone="warn">
-      师傅已经进楼了，这单你自己撤不了。要撤就点「申请撤销」，管理员看了再决定作废还是补师傅工钱。
+      师傅已到门，撤销需由管理员审批。
     </div>
   </div>
 
@@ -280,43 +286,44 @@ onUnmounted(() => clearInterval(timer))
   </div>
 
   <!-- 弹层：签字 / 打回 / 撤销 -->
-  <div v-if="sheet" class="mask" @click.self="sheet = null">
+  <dialog v-if="sheet" v-modal class="mask" aria-labelledby="decision" @cancel.prevent="!busy && (sheet = null)" @click.self="!busy && (sheet = null)">
     <div class="sheet">
       <div class="sheet-hd">
-        <b>{{ sheet === 'accept' ? '确认修好并签字' : sheet === 'reject' ? '申请返修' : sheet === 'cancel' ? '撤销报修' : '申请撤销' }}</b>
-        <button @click="sheet = null">取消</button>
+        <b id="decision">{{ sheet === 'accept' ? '确认修好并签字' : sheet === 'reject' ? '申请返修' : sheet === 'cancel' ? '撤销报修' : '申请撤销' }}</b>
+        <button :disabled="!!busy" @click="sheet = null">取消</button>
       </div>
 
+      <div class="context"><b>{{ o.desc }}</b><small>{{ o.building }} · {{ o.room }} 室　{{ o.no }}</small></div>
       <template v-if="sheet === 'accept'">
-        <label class="lb">签字人</label>
-        <input v-model="form.signerName" class="in" placeholder="签谁的名字" />
+        <label for="decision-value" class="lb">签字人</label>
+        <input id="decision-value" v-model="form.signerName" class="in" placeholder="签谁的名字" />
         <p class="note" data-tone="info" style="margin-top: 9px">
           签完这单就完成，开始算 {{ meta?.archiveDays ?? 7 }} 天归档倒计时。签完不能再改。
         </p>
       </template>
 
       <template v-else-if="sheet === 'reject'">
-        <label class="lb">哪儿还不行</label>
-        <textarea v-model="form.reason" rows="3" class="in ta" placeholder="举个例子：还在滴水，地上还是湿的" />
+        <label for="decision-value" class="lb">返修原因（至少 2 个字）</label>
+        <textarea id="decision-value" v-model="form.reason" rows="3" class="in ta" placeholder="举个例子：还在滴水，地上还是湿的" />
         <p class="note" data-tone="warn" style="margin-top: 9px">
           提交后先由管理员审查；确认属于维修质量问题才会生成返修单并重新排队，学生误报会被驳回。
         </p>
       </template>
 
       <template v-else-if="sheet === 'cancel'">
-        <label class="lb">为什么撤（可不写）</label>
+        <div class="lb">撤销原因（选填）</div>
         <div class="chips">
           <button
             v-for="r in (meta?.cancelReasons || ['不需要修了', '重复报修', '自己已经修好', '信息填错'])"
-            :key="r" class="chip" :class="{ on: form.reason === r }" @click="form.reason = r"
+            :key="r" class="chip" :aria-pressed="form.reason === r" :class="{ on: form.reason === r }" @click="form.reason = r"
           >{{ r }}</button>
         </div>
         <p class="note" style="margin-top: 9px">师傅还没上门，撤了就是撤了，不计入任何考核。</p>
       </template>
 
       <template v-else>
-        <label class="lb">情况说明</label>
-        <textarea v-model="form.reason" rows="3" class="in ta" placeholder="师傅已经进楼了，说明一下为什么想撤" />
+        <label for="decision-value" class="lb">情况说明（至少 2 个字）</label>
+        <textarea id="decision-value" v-model="form.reason" rows="3" class="in ta" placeholder="师傅已经进楼了，说明一下为什么想撤" />
         <p class="note" data-tone="warn" style="margin-top: 9px">
           这条申请不改工单状态，提交后由管理员审查。管理员批准后工单才会取消；是否给已上门的师傅补工钱也由管理员决定。
         </p>
@@ -329,61 +336,23 @@ onUnmounted(() => clearInterval(timer))
       >{{ busy ? '提交中…' : '确定' }}</button>
       <p v-if="err" class="err">{{ err }}</p>
     </div>
-  </div>
+  </dialog>
 
   <BottomNav role="student" />
 </template>
 
 <style scoped>
-.top { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px 8px; }
-.back { border: 0; background: transparent; color: var(--ink-2); font-size: 14px; padding: 0; }
-.loc { font-size: 17px; font-weight: 700; }
-.desc { margin: 8px 0 12px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
-.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; }
-.steps .st { text-align: center; font-size: 10.5px; color: var(--ink-3); }
-.steps .st i { display: block; height: 3px; border-radius: 2px; background: var(--line); margin-bottom: 6px; }
-.steps .st[data-s="done"] i { background: var(--navy); }
-.steps .st[data-s="now"] i { background: var(--orange); }
-.steps .st[data-s="now"] span { color: var(--ink); font-weight: 650; }
-.steps .st[data-s="done"] span { color: var(--ink-2); }
-.dock {
-  position: fixed; left: 10px; right: 10px; bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom, 0px));
-  max-width: 410px; margin: 0 auto; display: flex; gap: 8px; padding: 9px;
-  background: #fff; border-radius: 14px; box-shadow: var(--sh-md); z-index: 20;
-}
-.dbtn {
-  flex: 1; height: 44px; border-radius: 11px; border: 1px solid var(--line);
-  background: #fff; color: var(--ink); font-size: 14px; font-weight: 650;
-}
-.dbtn.primary { background: var(--navy); border-color: var(--navy); color: #fff; }
-.dbtn.ghost { color: var(--ink-2); }
-.readonly { flex: 1; text-align: center; font-size: 13px; color: var(--ink-3); padding: 13px 0; }
-.err { color: var(--danger); font-size: 12.5px; margin: 8px 0 0; }
-.ok { color: var(--ok, #067647); background: #ecfdf3; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin: 8px 0 0; }
-.mask {
-  position: fixed; inset: 0; background: rgba(11, 21, 36, .42);
-  display: flex; align-items: flex-end; justify-content: center; z-index: 50;
-}
-.sheet {
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  width: 100%; max-width: 430px; background: #fff; border-radius: 18px 18px 0 0;
-  padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
-}
-.sheet-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.sheet-hd b { font-size: 16px; }
-.sheet-hd button { border: 0; background: transparent; color: var(--ink-3); font-size: 13px; }
-.lb { font-size: 12.5px; color: var(--ink-3); }
-.in {
-  width: 100%; margin-top: 6px; border: 1px solid var(--line); border-radius: 11px;
-  padding: 10px 12px; font-size: 14px; font-family: inherit; background: #fafbfd; color: var(--ink);
-}
-.in:focus { outline: 0; border-color: var(--navy); background: #fff; box-shadow: 0 0 0 3px rgba(18, 41, 75, .08); }
-.ta { resize: none; line-height: 1.6; }
-.submit {
-  width: 100%; margin-top: 12px; height: 46px; border: 0; border-radius: 12px;
-  background: var(--navy); color: #fff; font-size: 15px; font-weight: 650;
-}
-.submit:disabled { background: #c7d0dd; }
+.top > div { margin-left: 0; }
+.subject { display: flex; align-items: start; gap: 12px; justify-content: space-between; }
+h2 { font-size: 19px; line-height: 1.5; margin: 0; }
+.card p, .row { font-size: 14px; margin: 8px 0; }
+.card .progress { margin-block: 14px; background: #e6f1ec; color: #135a51; padding: 13px; border-radius: 10px; }
+.steps { display: flex; gap: 4px; margin-top: 14px; }
+.steps div { flex: 1; padding-top: 6px; font-size: 12px; text-align: center; border-top: 3px solid var(--line); color: var(--ink-2); }
+.steps [data-s="now"] { border-color: var(--orange); font-weight: 650; }
+.steps [data-s="done"] { border-color: var(--accent); }
+.photos { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,130px),1fr)); gap: 8px; }
+.photos .protected-image { height: 152px; border-radius: 12px; }
+.photos .protected-image:only-child { height: 188px; }
+.readonly, .ok { flex: 1; padding: 12px; border-radius: 10px; background: #e7f1ed; text-align: center; font-size: 14px; color: #135a51; }
 </style>

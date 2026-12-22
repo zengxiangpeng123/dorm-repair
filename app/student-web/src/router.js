@@ -5,6 +5,7 @@ import Login from './views/Login.vue'
 
 const routes = [
   { path: '/', redirect: '/student' },
+  { path: '/student/welcome', component: () => import('./views/Welcome.vue'), meta: { public: true } },
   { path: '/login', alias: '/student/login', component: Login, meta: { public: true } },
   { path: '/student', component: () => import('./views/student/Home.vue') },
   { path: '/student/new', component: () => import('./views/student/New.vue') },
@@ -12,7 +13,14 @@ const routes = [
   { path: '/student/detail/:no?', component: () => import('./views/student/Detail.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/student' }
 ]
-const router = createRouter({ history: createWebHistory(import.meta.env.VITE_APP_PREFIX || undefined), routes })
+const router = createRouter({
+  history: createWebHistory(import.meta.env.VITE_APP_PREFIX || undefined),
+  routes,
+  scrollBehavior (to, from, saved) {
+    if (saved) return saved
+    if (to.path !== from.path || to.query.page !== from.query.page || to.query.tab !== from.query.tab) return { top: 0 }
+  }
+})
 router.beforeEach(async (to) => {
   if (to.meta.public) return true
   const user = userOf()

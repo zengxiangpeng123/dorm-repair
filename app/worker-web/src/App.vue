@@ -9,5 +9,5 @@ onMounted(syncShotMode)
 onUnmounted(() => document.body.classList.remove('shot'))
 </script>
 
-<template><router-view /></template>
+<template><router-view :key="$route.path + ($route.query.no || '')" /></template>
 <style>#app { min-height: 100vh; }</style>

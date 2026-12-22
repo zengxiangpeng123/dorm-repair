@@ -1,0 +1,3 @@
+**
+!app/server/target/dorm-repair-server-1.0.0.jar
+!deploy/server/healthcheck.sh

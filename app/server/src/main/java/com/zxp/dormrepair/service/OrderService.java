@@ -172,7 +172,7 @@ public class OrderService {
             }
             assignmentBasis = "管理员指定师傅";
         }
-        String workerName = isBlank(req.workerName()) ? worker.name() : req.workerName();
+        String workerName = worker.name();
         String workerId = worker.id();
         return OrderView.of(state.transit(no, OrderEvent.ASSIGN, actor,
                 "派给 " + workerName + "（" + assignmentBasis + "）",

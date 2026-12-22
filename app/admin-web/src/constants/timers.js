@@ -15,10 +15,11 @@ export function timersOf (o, meta) {
   const out = { t1: null, t2: null, stayedMs: null }
   if (!o) return out
   const now = Date.now()
-  if (o.status === 'VERIFYING' && o.finishAt) {
+  if (o.status === 'VERIFYING' && o.finishAt && !o.verifyPaused && o.reworkReview?.status !== 'PENDING') {
     const from = parseAt(o.finishAt)
     const total = (meta?.verifyHours ?? 168) * 3600 * 1000
-    if (from) out.t1 = { from: o.finishAt, deadline: from + total, leftMs: from + total - now, total, label: '验收倒计时' }
+    const deadline = parseAt(o.verifyDueAt) ?? (from === null ? null : from + total)
+    if (deadline !== null) out.t1 = { from: o.finishAt, deadline, leftMs: deadline - now, total, label: '验收倒计时' }
   }
   if (o.status === 'DONE' && o.signAt) {
     const from = parseAt(o.signAt)

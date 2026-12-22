@@ -12,7 +12,14 @@ const routes = [
   { path: '/worker/parts', component: () => import('./views/worker/Parts.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/worker' }
 ]
-const router = createRouter({ history: createWebHistory(import.meta.env.VITE_APP_PREFIX || undefined), routes })
+const router = createRouter({
+  history: createWebHistory(import.meta.env.VITE_APP_PREFIX || undefined),
+  routes,
+  scrollBehavior (to, from, saved) {
+    if (saved) return saved
+    if (to.path !== from.path || to.query.page !== from.query.page || to.query.tab !== from.query.tab) return { top: 0 }
+  }
+})
 router.beforeEach(async (to) => {
   if (to.meta.public) return true
   const user = userOf()

@@ -26,6 +26,10 @@ export const EVENT = {
   AUTO_ACCEPT: '超时自动验收',
   CANCEL: '学生撤销',
   CANCEL_REQUEST: '申请撤销',
+  ARCHIVE: '归档',
+  ADMIN_CANCEL: '管理员批准撤销',
+  REWORK_REQUEST: '申请返修',
+  REWORK_REJECTED: '驳回返修申请',
   ORIGIN_CLOSED: '原单关闭（级联）'
 }
 

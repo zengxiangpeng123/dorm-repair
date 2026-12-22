@@ -9,6 +9,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const API = (process.env.ACCEPTANCE_BASE_URL || 'http://127.0.0.1:8082/api/v1').replace(/\/$/, '')
 const OUT = path.resolve(process.env.SCREENSHOT_DIR || 'app/tests/acceptance/screenshots')
+const WEB = {
+  student: process.env.ACCEPTANCE_STUDENT_URL || 'http://127.0.0.1:5173',
+  worker: process.env.ACCEPTANCE_WORKER_URL || 'http://127.0.0.1:5174',
+  admin: process.env.ACCEPTANCE_ADMIN_URL || 'http://127.0.0.1:5175'
+}
 function resolveBrowser() {
   if (process.env.BROWSER_PATH) return process.env.BROWSER_PATH
   const candidates = process.platform === 'win32'
@@ -133,14 +138,14 @@ async function main() {
     let c = await context(browser, 'student', { width: 430, height: 1100 }, student)
     let page = await c.newPage()
     page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('student: ' + m.text()) })
-    await page.goto('http://127.0.0.1:5173/student/?shot=1', { waitUntil: 'networkidle' })
-    await snap(page, 'student', 'home', { selector: '.body', mustContain: '我要报修' })
-    await page.goto('http://127.0.0.1:5173/student/new?shot=1', { waitUntil: 'networkidle' })
-    await snap(page, 'student', 'new', { selector: '.body', mustContain: '提交报修' })
-    await page.goto('http://127.0.0.1:5173/student/list?shot=1', { waitUntil: 'networkidle' })
+    await page.goto(WEB.student + '/student/?shot=1', { waitUntil: 'networkidle' })
+    await snap(page, 'student', 'home', { selector: '.home-page', mustContain: '发起报修' })
+    await page.goto(WEB.student + '/student/new?shot=1', { waitUntil: 'networkidle' })
+    await snap(page, 'student', 'new', { selector: '.body', mustContain: '报修地点' })
+    await page.goto(WEB.student + '/student/list?shot=1', { waitUntil: 'networkidle' })
     await snap(page, 'student', 'list', { selector: '.body' })
     if (workerOrder) {
-      await page.goto('http://127.0.0.1:5173/student/detail/' + workerOrder.no + '?shot=1', { waitUntil: 'networkidle' })
+      await page.goto(WEB.student + '/student/detail/' + workerOrder.no + '?shot=1', { waitUntil: 'networkidle' })
       await snap(page, 'student', 'detail', { selector: '.body', mustContain: workerOrder.no })
     }
     await c.close()
@@ -148,14 +153,14 @@ async function main() {
     c = await context(browser, 'worker', { width: 430, height: 1100 }, worker)
     page = await c.newPage()
     page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('worker: ' + m.text()) })
-    await page.goto('http://127.0.0.1:5174/worker/?shot=1', { waitUntil: 'networkidle' })
-    await snap(page, 'worker', 'home', { selector: '.worktop', mustContain: worker.user.name })
-    await page.goto('http://127.0.0.1:5174/worker/building?shot=1', { waitUntil: 'networkidle' })
+    await page.goto(WEB.worker + '/worker/?shot=1', { waitUntil: 'networkidle' })
+    await snap(page, 'worker', 'home', { selector: '.home-page', mustContain: worker.user.name })
+    await page.goto(WEB.worker + '/worker/building?shot=1', { waitUntil: 'networkidle' })
     await snap(page, 'worker', 'building', { selector: '.body' })
-    await page.goto('http://127.0.0.1:5174/worker/parts?shot=1', { waitUntil: 'networkidle' })
+    await page.goto(WEB.worker + '/worker/parts?shot=1', { waitUntil: 'networkidle' })
     await snap(page, 'worker', 'parts', { selector: '.body' })
     if (workerOrder) {
-      await page.goto('http://127.0.0.1:5174/worker/task/' + workerOrder.no + '?shot=1', { waitUntil: 'networkidle' })
+      await page.goto(WEB.worker + '/worker/task/' + workerOrder.no + '?shot=1', { waitUntil: 'networkidle' })
       await snap(page, 'worker', 'task', { selector: '.body', mustContain: workerOrder.no })
     }
     await c.close()
@@ -163,13 +168,15 @@ async function main() {
     c = await context(browser, 'admin', { width: 1440, height: 1100 }, admin)
     page = await c.newPage()
     page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push('admin: ' + m.text()) })
-    await page.goto('http://127.0.0.1:5175/admin/?shot=1', { waitUntil: 'networkidle' })
-    await snap(page, 'admin', 'dashboard', { selector: '.desk-main', mustContain: '运行概览' })
-    await page.locator('.review-row').first().waitFor({ state: 'visible', timeout: 15000 })
-    await snap(page, 'admin', 'review-queue', { selector: '.review-panel', mustContain: review.no })
+    await page.goto(WEB.admin + '/admin/?shot=1', { waitUntil: 'networkidle' })
+    await snap(page, 'admin', 'dashboard', { selector: '[aria-label=运行概览]', mustContain: '监测台' })
+    await page.getByRole('button', { name: '待办中心', exact: true }).click()
+    await page.getByRole('region', { name: '返修审查' }).getByRole('button').click()
+    await page.getByRole('region', { name: '待办队列' }).getByRole('button').filter({ hasText: review.no }).click()
+    await snap(page, 'admin', 'review-queue', { selector: '[aria-label=工单证据]', mustContain: review.no })
     await page.getByRole('button', { name: '确认返修' }).first().click()
-    await snap(page, 'admin', 'review-modal', { selector: '.rv-sheet', mustContain: '提交审查' })
-    await page.goto('http://127.0.0.1:5175/admin/people?shot=1', { waitUntil: 'networkidle' })
+    await snap(page, 'admin', 'review-modal', { selector: '[aria-label=人工决定]', mustContain: '提交审查' })
+    await page.goto(WEB.admin + '/admin/people?shot=1', { waitUntil: 'networkidle' })
     await snap(page, 'admin', 'people', { selector: '.people-page', mustContain: '人员管理' })
     await c.close()
   } finally { await browser.close() }

@@ -11,10 +11,9 @@ export function parseAt (s) {
   return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime()
 }
 
-export function timersOf (o, meta) {
+export function timersOf (o, meta, now = Date.now()) {
   const out = { t1: null, t2: null, stayedMs: null }
   if (!o) return out
-  const now = Date.now()
   if (o.status === 'VERIFYING' && o.finishAt && !o.verifyPaused && o.reworkReview?.status !== 'PENDING') {
     const from = parseAt(o.finishAt)
     const total = (meta?.verifyHours ?? 168) * 3600 * 1000
